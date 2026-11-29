@@ -1,11 +1,16 @@
 import { GitCommandTimeoutError } from '../../../../shared/git/commands/git-command-timeout'
+import { readGitCommandFailureText } from '../../../../shared/git/commands/git-command-failure-text'
 import { resolveWorktreeAddBaseRef } from '../../../../shared/worktree/base-refs/base-ref'
 import type { LocalBaseRefRefreshResult } from '../../../../shared/worktree/base-refs/base-ref-drift-types'
 import { windowsLongPathGitArgs } from '../../../../shared/git/compatibility/windows-long-path-git-args'
 import { checkoutWorkersGitArgs } from './checkout-workers-git-args'
 import { withRepoRefMaintenancePaused } from '../../refs/maintenance/local-repo-ref-maintenance'
 import { gitExecFileAsync } from '../../command-runner/git-exec-file'
-import { gitConfigWrite } from './worktree-config-write'
+import {
+  configurePushAutoSetupRemote,
+  persistWorktreeCreationBase,
+  trackSameNameRemoteBase
+} from './worktree-post-create-config'
 import { runWithGitReadCacheInvalidation } from '../../source-control/git-read-cache-invalidation'
 import { invalidateWslLinkedWorktreeGitRouting } from '../../command-runner/host-routing/wsl-linked-worktree-git-routing'
 import {
@@ -15,11 +20,7 @@ import {
 } from './worktree-base-refresh'
 import { parseRemoteTrackingLocalBaseRef } from './remote-tracking-local-base-ref'
 import { resolveWorktreeBaseCommitOid } from './worktree-base-ref-probe'
-import type {
-  AddWorktreeOptions,
-  AddWorktreeResult,
-  GitWorktreeExecOptions
-} from '../worktree-operation-options'
+import type { AddWorktreeOptions, AddWorktreeResult } from '../worktree-operation-options'
 import {
   gitExecOptions,
   resolveWorktreeAddTimeoutMs,
@@ -95,97 +96,6 @@ export async function resolveWorktreeAddBaseContext(
   }
 }
 
-export async function persistWorktreeCreationBase(
-  worktreePath: string,
-  branch: string,
-  effectiveBase: string,
-  options: GitWorktreeExecOptions = {}
-): Promise<void> {
-  const configKey = `branch.${branch}.base`
-  try {
-    await gitConfigWrite(
-      ['config', '--local', '--replace-all', configKey, effectiveBase],
-      worktreePath,
-      options
-    )
-  } catch (error) {
-    console.warn(`addWorktree: failed to set ${configKey} for ${worktreePath}`, error)
-    try {
-      // Clear stale lineage if replacing reused branch metadata fails.
-      await gitConfigWrite(['config', '--local', '--unset-all', configKey], worktreePath, options)
-    } catch (unsetError) {
-      console.warn(
-        `addWorktree: failed to unset stale ${configKey} for ${worktreePath}`,
-        unsetError
-      )
-    }
-  }
-}
-
-export async function configurePushAutoSetupRemote(
-  worktreePath: string,
-  options: GitWorktreeExecOptions
-): Promise<void> {
-  try {
-    // Honor explicit config at any scope.
-    let alreadySet = false
-    try {
-      await gitExecFileAsync(['config', '--get', 'push.autoSetupRemote'], {
-        ...gitExecOptions(worktreePath, options)
-      })
-      alreadySet = true
-    } catch (readError) {
-      // Why: exit 1 means unset; other codes are real read failures and must not overwrite config.
-      const code = (readError as { code?: unknown })?.code
-      if (code !== 1) {
-        throw readError
-      }
-    }
-    if (!alreadySet) {
-      await gitConfigWrite(
-        ['config', '--local', 'push.autoSetupRemote', 'true'],
-        worktreePath,
-        options
-      )
-    }
-  } catch (error) {
-    console.warn(`addWorktree: failed to set push.autoSetupRemote for ${worktreePath}`, error)
-  }
-}
-
-/** Track a same-name remote base; other newly created branches stay untracked. */
-export async function trackSameNameRemoteBase(
-  worktreePath: string,
-  branch: string,
-  baseBranch: string,
-  effectiveBase: string,
-  options: AddWorktreeOptions
-): Promise<boolean> {
-  if (!effectiveBase.startsWith('refs/remotes/')) {
-    return false
-  }
-  const parsed = parseRemoteTrackingLocalBaseRef(
-    baseBranch,
-    effectiveBase,
-    options.remoteTrackingBase
-  )
-  if (parsed?.localBranch !== branch) {
-    return false
-  }
-  try {
-    // Git 1.8+ resolves slash-containing remote names via fetch refspecs without another probe.
-    await gitConfigWrite(
-      ['branch', '--set-upstream-to', effectiveBase, branch],
-      worktreePath,
-      options
-    )
-    return true
-  } catch (error) {
-    console.warn(`addWorktree: failed to track ${effectiveBase} for ${branch}`, error)
-    return false
-  }
-}
-
 type AddWorktreeOutcome = { result: AddWorktreeResult; updateCheckedOutLocalBase?: () => void }
 
 /** Create a worktree; new branches record base lineage and may enable repo-wide push.autoSetupRemote. */
@@ -250,6 +160,12 @@ async function performAddWorktree(
   }
   if (options.checkoutExistingBranch) {
     args.push(worktreePath, branch)
+  } else if (options.orphan) {
+    if (baseBranch) {
+      throw new Error('Orphan worktree creation cannot start from a base branch.')
+    }
+    // Why: an unborn HEAD has no commit to base on; --orphan starts the branch empty and untracked.
+    args.push('--orphan', '-b', branch, worktreePath)
   } else {
     // Avoid inheriting the base's upstream; same-name remote bases are tracked explicitly afterward.
     args.push('--no-track', '-b', branch, worktreePath)
@@ -286,6 +202,11 @@ async function performAddWorktree(
   } catch (error) {
     // Settle the refresh before leaving the caller's maintenance pause on failure.
     await baseContext?.pendingLocalBaseRefRefresh
+    if (options.orphan && /unknown option [`'"]?orphan/.test(readGitCommandFailureText(error))) {
+      throw new Error(
+        'This repo has no commits yet. Make a first commit, or update Git to 2.42+ so Orca can start an empty branch.'
+      )
+    }
     if (error instanceof GitCommandTimeoutError) {
       error.message = worktreeAddTimeoutMessage(error.timeoutMs)
     }
@@ -297,6 +218,12 @@ async function performAddWorktree(
   }
 
   if (options.checkoutExistingBranch) {
+    return { result: {} }
+  }
+
+  if (options.orphan) {
+    // An orphan branch has no base lineage to persist or track; first-push auto-setup still applies.
+    await configurePushAutoSetupRemote(worktreePath, options)
     return { result: {} }
   }
 

@@ -20,6 +20,7 @@ import {
   getWorktreePathSettings
 } from '../../../ipc/worktrees/paths/worktree-logic'
 import { resolveWorktreeCreateBase } from '../../../workspaces/creation/worktree-create-base'
+import { readUnbornHeadBranchName } from '../../../workspaces/creation/unborn-worktree-create'
 import type { RuntimeManagedWorktreeCreateArgs } from './runtime-managed-worktree-create-types'
 import type {
   RemoteFetchResult,
@@ -141,11 +142,17 @@ async function performRuntimeLocalWorktreeCreate<T>(
       return hasLocalWorktreeBaseRef(repo.path, candidate, worktreeGitOptions)
     }
   })
-  const [username, baseBranch] = await Promise.all([usernamePromise, baseBranchPromise])
+  const [username, resolvedBaseBranch] = await Promise.all([usernamePromise, baseBranchPromise])
+  // Why: an unborn HEAD cannot resolve any base ref; start the branch empty instead of failing.
+  let baseBranch = resolvedBaseBranch
   if (!baseBranch) {
-    throw new Error(
-      'Could not resolve a default base ref for this repo. Pass an explicit --base-branch and try again.'
-    )
+    const unbornHeadBranch = await readUnbornHeadBranchName(repo.path)
+    if (!unbornHeadBranch) {
+      throw new Error(
+        'Could not resolve a default base ref for this repo. Pass an explicit --base-branch and try again.'
+      )
+    }
+    baseBranch = unbornHeadBranch
   }
   const base = await resolveRuntimeLocalWorktreeCreateBase({
     repoPath: repo.path,
@@ -214,6 +221,7 @@ async function performRuntimeLocalWorktreeCreate<T>(
       configuredPushTarget: git.configuredPushTarget,
       checkoutExistingBranch: candidate.checkoutExistingBranch,
       baseBranch: base.baseBranch,
+      ...(base.orphan ? { orphanCreate: true } : {}),
       branchName: candidate.branchName,
       effectiveRequestedName: candidate.effectiveRequestedName,
       requestedDisplayName: candidate.requestedDisplayName,

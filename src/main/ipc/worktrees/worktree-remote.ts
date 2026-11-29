@@ -47,6 +47,7 @@ import { readDefaultBaseRefWithLocalGit } from '../../git/refs/resolution/repo-d
 import { WorktreeCreateCollisionError } from '../../../shared/new-workspace/worktree-create-collision'
 import { resolveLocalGitUsername } from '../../git/repositories/git-username'
 import { hasLocalWorktreeBaseRef } from '../../git/worktrees/creation/worktree-base-ref-probe'
+import { readUnbornHeadBranchName } from '../../workspaces/creation/unborn-worktree-create'
 import { resolveWorktreeCreateBase } from '../../workspaces/creation/worktree-create-base'
 import { getHostedReviewForBranch } from '../../source-control/hosted-review'
 import type { ForgeProviderId } from '../../source-control/forge-provider'
@@ -1121,10 +1122,17 @@ async function performLocalWorktreeCreate(
   })
   const [username, resolvedBaseBranch] = await Promise.all([usernamePromise, baseBranchPromise])
   let baseBranch = resolvedBaseBranch
+  // Why: an unborn HEAD cannot resolve any base ref; start the branch empty instead of failing.
+  let orphanCreate = false
   if (!baseBranch) {
-    throw new Error(
-      'Could not resolve a default base ref for this repo. Pick a base branch explicitly and try again.'
-    )
+    const unbornHeadBranch = await readUnbornHeadBranchName(repo.path)
+    if (!unbornHeadBranch) {
+      throw new Error(
+        'Could not resolve a default base ref for this repo. Pick a base branch explicitly and try again.'
+      )
+    }
+    orphanCreate = true
+    baseBranch = unbornHeadBranch
   }
 
   let remoteTrackingBase: RemoteTrackingBase | null = null
@@ -1136,7 +1144,8 @@ async function performLocalWorktreeCreate(
   } | null = null
   let legacyFetchPromise: Promise<void> | null = null
 
-  if (runtime) {
+  // Orphan creation has no base to track or fetch; unborn repos skip these blocks entirely.
+  if (!orphanCreate && runtime) {
     remoteTrackingBase = await runtime.resolveRemoteTrackingBase(
       repo.path,
       baseBranch,
@@ -1175,22 +1184,31 @@ async function performLocalWorktreeCreate(
         }
       }
     } else if (!(await hasLocalWorktreeBaseRef(repo.path, baseBranch, localGitExecOptions))) {
-      // Local bases retain best-effort origin refresh; verified review SHAs already have their objects.
-      legacyFetchPromise = runtime
-        .fetchRemoteWithCache(repo.path, 'origin', ...localWorktreeGitOptionArgs)
-        .then(() => undefined)
-        .catch(() => undefined)
-      emitCreateWorktreeProgress(mainWindow, 'fetching', args.creationId)
+      if (await readUnbornHeadBranchName(repo.path)) {
+        // Why: the requested base cannot exist before the first commit; start empty instead of fetching.
+        orphanCreate = true
+      } else {
+        // Local bases retain best-effort origin refresh; verified review SHAs already have their objects.
+        legacyFetchPromise = runtime
+          .fetchRemoteWithCache(repo.path, 'origin', ...localWorktreeGitOptionArgs)
+          .then(() => undefined)
+          .catch(() => undefined)
+        emitCreateWorktreeProgress(mainWindow, 'fetching', args.creationId)
+      }
     }
-  } else {
+  } else if (!orphanCreate) {
     if (!(await hasLocalWorktreeBaseRef(repo.path, baseBranch, localGitExecOptions))) {
-      legacyFetchPromise = gitExecFileAsync(['fetch', 'origin'], {
-        ...localGitExecOptions,
-        timeout: CREATE_BASE_FALLBACK_FETCH_TIMEOUT_MS
-      })
-        .then(() => undefined)
-        .catch(() => undefined)
-      emitCreateWorktreeProgress(mainWindow, 'fetching', args.creationId)
+      if (await readUnbornHeadBranchName(repo.path)) {
+        orphanCreate = true
+      } else {
+        legacyFetchPromise = gitExecFileAsync(['fetch', 'origin'], {
+          ...localGitExecOptions,
+          timeout: CREATE_BASE_FALLBACK_FETCH_TIMEOUT_MS
+        })
+          .then(() => undefined)
+          .catch(() => undefined)
+        emitCreateWorktreeProgress(mainWindow, 'fetching', args.creationId)
+      }
     }
   }
   const workspaceRoot = await computeWorkspaceRootAsync(repo.path, worktreePathSettings)
@@ -1205,6 +1223,12 @@ async function performLocalWorktreeCreate(
     : []
   if (args.sparseCheckout && sparseDirectories.length === 0) {
     throw new Error('Sparse checkout requires at least one repo-relative directory.')
+  }
+  if (orphanCreate && sparseDirectories.length > 0) {
+    // Why: sparse checkouts populate from a base commit, which a repo without commits cannot provide.
+    throw new Error(
+      'This repo has no commits yet, so sparse checkout is unavailable. Make a first commit, or create the workspace without sparse checkout.'
+    )
   }
   const sparsePresetId = attributedSparsePresetId(
     () => store.getSparsePresets(repo.id),
@@ -1572,6 +1596,23 @@ async function performLocalWorktreeCreate(
   try {
     addResult =
       (await timing.time('git_worktree_add', async () => {
+        if (orphanCreate) {
+          if (checkoutExistingBranch) {
+            throw new Error(
+              'This repo has no commits yet, so no existing branch can be opened. Create the workspace on a new branch instead.'
+            )
+          }
+          // Orphan creation has no base commit; prepared checkouts would copy from one that cannot exist.
+          return addWorktree(
+            repo.path,
+            worktreePath,
+            branchName,
+            undefined,
+            false,
+            false,
+            addProjectGitOptions({ orphan: true })
+          )
+        }
         // Exact mode skips prepared checkouts so the final write is a non-forcing `worktree add -b`.
         if (
           sparseDirectories.length === 0 &&
@@ -1695,7 +1736,10 @@ async function performLocalWorktreeCreate(
   }
   const now = Date.now()
   // Review head SHA/ref seeds creation; Source Control comparison uses the review target branch.
-  const metadataBaseRef = args.compareBaseRef ?? remoteTrackingBase?.ref ?? baseBranch
+  // Orphan-created branches omit baseRef: the unborn branch has no commit a later probe could resolve.
+  const metadataBaseRef = orphanCreate
+    ? undefined
+    : (args.compareBaseRef ?? remoteTrackingBase?.ref ?? baseBranch)
   const metaUpdates: Partial<WorktreeMeta> = {
     // Path IDs can be reused after external deletion; rotate instance identity to reject stale lineage.
     instanceId: randomUUID(),
@@ -1713,7 +1757,7 @@ async function performLocalWorktreeCreate(
     orcaCreationWorkspaceLayout: getWorktreeCreationLayout(repo, settings),
     ...(args.automationProvenance ? { automationProvenance: args.automationProvenance } : {}),
     ...(args.cliProvenance ? { cliProvenance: args.cliProvenance } : {}),
-    baseRef: metadataBaseRef,
+    ...(metadataBaseRef ? { baseRef: metadataBaseRef } : {}),
     ...(checkoutExistingBranch || args.branchIntent === 'open-existing-v2'
       ? { preserveBranchOnDelete: true }
       : {}),

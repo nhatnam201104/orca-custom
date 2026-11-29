@@ -41,3 +41,17 @@ export function runGitRepoCommandsSync<T>(commands: GitRepoCommands<T>): T {
   }
   return step.value
 }
+
+export function readExecExitCode(error: unknown): unknown {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: reading the optional exit-code field of an unknown exec failure.
+  return (error as { code?: unknown } | null)?.code
+}
+
+export function readExecStderrText(error: unknown): string {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: reading the optional stderr field of an unknown exec failure without falling back to its message.
+  const stderr = (error as { stderr?: unknown } | null)?.stderr
+  if (typeof stderr === 'string') {
+    return stderr
+  }
+  return Buffer.isBuffer(stderr) ? stderr.toString('utf-8') : ''
+}

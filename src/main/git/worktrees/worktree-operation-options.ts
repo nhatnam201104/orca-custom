@@ -35,6 +35,8 @@ export type WorktreeRemovalPreflightOptions = GitWorktreeExecOptions & {
 
 export type AddWorktreeOptions = GitWorktreeExecOptions & {
   checkoutExistingBranch?: boolean
+  /** Start the branch with no start point; for repos whose HEAD has no commits yet (Git 2.42+). */
+  orphan?: boolean
   /** Require a remote-tracking start point; set its upstream after creation when Git permits it. */
   trackRemoteBranch?: boolean
   /** Progress of the checkout `git worktree add` performs; never called for `--no-checkout`. */

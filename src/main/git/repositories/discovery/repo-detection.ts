@@ -12,6 +12,8 @@ import { extractExecError } from '../../command-runner/process-capture/exec-erro
 import { isLocalGitRuntimeRouterInstalled } from '../../command-runner/host-routing/local-git-runtime-route'
 import {
   gitRepoOutput,
+  readExecExitCode,
+  readExecStderrText,
   runGitRepoCommands,
   runGitRepoCommandsSync,
   type GitRepoCommands
@@ -101,6 +103,41 @@ function* probeGitRepo(path: string, includeLocation = false): GitRepoCommands<G
   } catch (error) {
     return { result: 'indeterminate', ownershipError: readGitOwnershipError(path, error) }
   }
+}
+
+export type GitHeadState = 'born' | 'unborn' | 'unknown'
+
+function* readGitHeadStateCommands(path: string): GitRepoCommands<GitHeadState> {
+  try {
+    yield* gitRepoOutput(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: path })
+    return 'born'
+  } catch (error) {
+    // Why: --quiet makes an unborn HEAD the only exit-1 answer without stderr; spawn and probe failures stay unknown.
+    return readExecExitCode(error) === 1 && readExecStderrText(error).trim() === ''
+      ? 'unborn'
+      : 'unknown'
+  }
+}
+
+/** Whether HEAD resolves to a commit; repos with no commits yet have an unborn HEAD. */
+export function readGitHeadState(path: string): Promise<GitHeadState> {
+  return runGitRepoCommands(readGitHeadStateCommands(path))
+}
+
+function* readGitHeadBranchCommands(path: string): GitRepoCommands<string | null> {
+  try {
+    const branch = readGitPathOutput(
+      yield* gitRepoOutput(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: path })
+    ).trim()
+    return branch || null
+  } catch {
+    return null
+  }
+}
+
+/** Branch name HEAD points at, including while it is unborn; null when detached or unreadable. */
+export function readGitHeadBranch(path: string): Promise<string | null> {
+  return runGitRepoCommands(readGitHeadBranchCommands(path))
 }
 
 function readGitOwnershipError(path: string, error: unknown): string | undefined {
@@ -264,6 +301,11 @@ export function normalizeGitRepoRootForInputPath(inputPath: string, rootPath: st
 
 export function isGitRepo(path: string): boolean {
   return runGitRepoCommandsSync(inspectGitRepoAccessCommands(path)).isRepo
+}
+
+/** Raw probe outcome for callers that must distinguish definitive non-repos from failed probes. */
+export function probeGitRepoAsync(path: string): Promise<GitRepoProbe> {
+  return runGitRepoCommands(probeGitRepo(path))
 }
 
 export function inspectGitRepoAccessAsync(path: string): Promise<GitRepoAccess> {

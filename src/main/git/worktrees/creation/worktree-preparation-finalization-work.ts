@@ -5,9 +5,9 @@ import { gitExecOptions, resolveWorktreeAddTimeoutMs } from '../worktree-operati
 import {
   configurePushAutoSetupRemote,
   persistWorktreeCreationBase,
-  resolveWorktreeAddBaseContext,
   trackSameNameRemoteBase
-} from './worktree-add'
+} from './worktree-post-create-config'
+import { resolveWorktreeAddBaseContext } from './worktree-add'
 import { bumpWorktreeScanGeneration as notifyPreparedWorktreeMutation } from '../catalog/worktree-scan-cache'
 import type { WorktreePreparationOperation } from './worktree-preparation-operation'
 import { gitExecFileAsync } from '../../command-runner/git-exec-file'

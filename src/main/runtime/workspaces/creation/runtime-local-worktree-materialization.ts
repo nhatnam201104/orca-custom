@@ -35,6 +35,8 @@ export async function materializeRuntimeLocalWorktree<T>(args: {
   configuredPushTarget?: GitPushTarget
   checkoutExistingBranch: boolean
   baseBranch: string
+  /** Orphan-created branches omit baseRef: the unborn branch has no commit a later probe could resolve. */
+  orphanCreate?: boolean
   branchName: string
   effectiveRequestedName: string
   requestedDisplayName?: string
@@ -56,6 +58,7 @@ export async function materializeRuntimeLocalWorktree<T>(args: {
     configuredPushTarget,
     checkoutExistingBranch,
     baseBranch,
+    orphanCreate,
     branchName,
     effectiveRequestedName,
     requestedDisplayName,
@@ -67,7 +70,9 @@ export async function materializeRuntimeLocalWorktree<T>(args: {
   } = args
   const worktreeId = `${repo.id}::${created.path}`
   const now = Date.now()
-  const metadataBaseRef = request.compareBaseRef ?? remoteTrackingBase?.ref ?? baseBranch
+  const metadataBaseRef = orphanCreate
+    ? undefined
+    : (request.compareBaseRef ?? remoteTrackingBase?.ref ?? baseBranch)
   const displayNameMeta = resolveWorktreeCreateDisplayNameMeta(
     requestedDisplayName,
     branchName,
@@ -84,7 +89,7 @@ export async function materializeRuntimeLocalWorktree<T>(args: {
       orcaCreationSource: 'runtime',
       orcaCreationWorkspaceLayout: getWorktreeCreationLayout(repo, settings),
       ...displayNameMeta,
-      baseRef: metadataBaseRef,
+      ...(metadataBaseRef ? { baseRef: metadataBaseRef } : {}),
       ...(checkoutExistingBranch || request.branchIntent === 'open-existing-v2'
         ? { preserveBranchOnDelete: true }
         : {}),

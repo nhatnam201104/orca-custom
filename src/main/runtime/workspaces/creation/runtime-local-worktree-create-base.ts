@@ -1,6 +1,7 @@
 import type { LocalGitExecOptions } from '../../../git/refs/resolution/repo-default-base-ref'
 import type { WorktreeCreateBaseFallback } from '../../../../shared/worktree/create-types'
 import { hasLocalWorktreeBaseRef } from '../../../git/worktrees/creation/worktree-base-ref-probe'
+import { readUnbornHeadBranchName } from '../../../workspaces/creation/unborn-worktree-create'
 import type { WorktreeCreateTimingRecorder } from '../../../workspaces/creation/worktree-create-timing'
 import type {
   RemoteFetchResult,
@@ -14,6 +15,8 @@ export type RuntimeLocalWorktreeCreateBase = {
   /** Refresh after naming without changing base: tracking ref if present, otherwise fetch origin for nonlocal bases. */
   deferredRefresh: 'tracking_ref' | 'origin' | null
   baseFallback?: WorktreeCreateBaseFallback
+  /** Start the branch empty; set when the repo's unborn HEAD cannot resolve any base ref. */
+  orphan?: boolean
 }
 
 /** Resolve base/fallback before naming so branch reuse and conflict checks see the actual add base. */
@@ -43,6 +46,10 @@ export async function resolveRuntimeLocalWorktreeCreateBase(args: {
   const remoteTrackingBase = await args.resolveRemoteTrackingBase(repoPath, baseBranch, options)
   if (!remoteTrackingBase) {
     const hasBase = await hasLocalWorktreeBaseRef(repoPath, baseBranch, options)
+    if (!hasBase && (await readUnbornHeadBranchName(repoPath)) !== null) {
+      // Why: before the first commit no base can resolve; start the branch empty instead of fetching.
+      return { baseBranch, remoteTrackingBase: null, deferredRefresh: null, orphan: true }
+    }
     return { baseBranch, remoteTrackingBase: null, deferredRefresh: hasBase ? null : 'origin' }
   }
   const [hadRemoteRef, hasNamedLocalBaseRef] = await Promise.all([

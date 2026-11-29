@@ -25,6 +25,8 @@ import { getCohortAtEmit } from '../../../telemetry/cohort-classifier'
 import { adoptProvisionedRootSshCheckout } from '../../../workspaces/catalog/provisioned-root-ssh-adoption'
 import { normalizeLinkedWorkItemFields } from '../ipc-context-schemas'
 import { createFolderWorkspace } from './folder-workspace-creation'
+import { downgradeLocalGitProjectWithoutRepo } from '../../../workspaces/catalog/git-repo-folder-downgrade'
+import { notifyReposChanged } from '../../repos/repos-changed-notification'
 import { findExactRepoOwner, isCapturedRepoCurrent } from '../listing/worktree-host-ownership'
 import { requireWorktreeCreateRoute } from '../../../workspaces/creation/worktree-create-execution-host-route'
 import { getRepoExecutionHostId } from '../../../../shared/execution-host/execution-host'
@@ -56,28 +58,39 @@ export function registerWorktreeCreateHandlers(
         return withProjectWorktreeCreate(repo, async () => {
           const createArgs = await applyWorkspaceCreatePluginHook(args, repo)
 
+          // Why: a stored Git project whose folder stopped being a repo downgrades to the folder flow, not a Git failure.
+          let project = repo
+          if (!isFolderRepo(project)) {
+            const downgraded = await downgradeLocalGitProjectWithoutRepo(store, project)
+            if (downgraded) {
+              project = downgraded
+              notifyReposChanged(mainWindow)
+            }
+          }
+
           let result: CreateWorktreeResult
           // Keep failure telemetry in the handler so rejected creates retain their stage.
           const telemetry = beginWorkspaceCreateTelemetry({
             source: args.telemetrySource,
             entryPoint: 'app',
-            repoPath: repo.path,
+            repoPath: project.path,
             fromExistingBranch: typeof args.baseBranch === 'string' && args.baseBranch.length > 0,
-            isFolder: isFolderRepo(repo)
+            isFolder: isFolderRepo(project)
           })
           const creation = runtime.workspaceLifecycle?.openCreate({
             creationId: args.creationId,
-            repoId: repo.id,
-            keyOf: (worktreeId) => workspaceLifecycleKey(getRepoExecutionHostId(repo), worktreeId)
+            repoId: project.id,
+            keyOf: (worktreeId) =>
+              workspaceLifecycleKey(getRepoExecutionHostId(project), worktreeId)
           })
           try {
             // Track operational failures; malformed IPC rejected above is outside the creation funnel.
-            if (isFolderRepo(repo)) {
+            if (isFolderRepo(project)) {
               // Folder creation registers metadata; its setup prep checks ownership itself.
-              result = await createFolderWorkspace(createArgs, repo, store)
+              result = await createFolderWorkspace(createArgs, project, store)
             } else {
               // Resolve executionHostId-only SSH ownership before any local Git operation.
-              const createRoute = requireWorktreeCreateRoute(repo)
+              const createRoute = requireWorktreeCreateRoute(project)
               if (createRoute.kind === 'ssh') {
                 // Record ownership before refusal so failure telemetry retains its host.
                 telemetry.timing.recordExecutionHost('ssh')
@@ -85,7 +98,7 @@ export function registerWorktreeCreateHandlers(
               }
               result = await createLocalWorktree(
                 createArgs,
-                repo,
+                project,
                 store,
                 mainWindow,
                 runtime,
@@ -105,8 +118,8 @@ export function registerWorktreeCreateHandlers(
 
           telemetry.succeeded(result.timing)
 
-          if (isFolderRepo(repo)) {
-            notifyWorktreesChanged(mainWindow, repo.id)
+          if (isFolderRepo(project)) {
+            notifyWorktreesChanged(mainWindow, project.id)
           }
 
           options?.onWorktreeLifecycle?.({

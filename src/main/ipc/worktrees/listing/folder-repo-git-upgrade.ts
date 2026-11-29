@@ -6,6 +6,7 @@ import type { Store } from '../../../persistence/loading-store/store'
 import { findExtraFolderWorkspaceIds } from '../../../workspaces/catalog/folder-workspace-meta-presence'
 import { normalizeRuntimePathForComparison } from '../../../../shared/file-access/cross-platform-path'
 import { inspectFolderToGitConversion } from '../../../workspaces/catalog/folder-repo-git-conversion'
+import { readGitHeadState } from '../../../git/repositories/discovery/repo-detection'
 import { prepareLocalWorktreeRootForRepo } from '../../../workspaces/creation/worktree-root-preparation'
 import { invalidateAuthorizedRootsCache } from '../removal/registered-worktree-roots-cache'
 import { notifyReposChanged } from '../../repos/repos-changed-notification'
@@ -107,6 +108,10 @@ async function upgradeFolderRepo(watch: UpgradeWatch, repoId: string): Promise<U
     return 'untrusted'
   }
   if (!updates) {
+    return 'rejected'
+  }
+  if ((await readGitHeadState(inspectedPath)) === 'unborn') {
+    // Why: a repo with no commits cannot base a worktree yet; re-probe once Git writes its first commit.
     return 'rejected'
   }
   const upgraded = watch.store.updateRepo(latest, { kind: 'git', ...updates })

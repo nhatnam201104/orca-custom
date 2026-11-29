@@ -112,6 +112,17 @@ export async function createRuntimeLocalGitWorktree(args: {
   if (args.request.sparseCheckout && sparseDirectories.length === 0) {
     throw new Error('Sparse checkout requires at least one repo-relative directory.')
   }
+  if (args.base.orphan && sparseDirectories.length > 0) {
+    // Why: sparse checkouts populate from a base commit, which a repo without commits cannot provide.
+    throw new Error(
+      'This repo has no commits yet, so sparse checkout is unavailable. Make a first commit, or create the workspace without sparse checkout.'
+    )
+  }
+  if (args.base.orphan && args.checkoutExistingBranch) {
+    throw new Error(
+      'This repo has no commits yet, so no existing branch can be opened. Create the workspace on a new branch instead.'
+    )
+  }
   // Defer fork remote add/fetch and redundant same-repo fetch until push/pull/fetch/fast-forward; persist metadata unchanged (#17828).
   const preparedPushTarget = args.request.pushTarget
   const suggestLocalBaseRefUpdate =
@@ -126,6 +137,7 @@ export async function createRuntimeLocalGitWorktree(args: {
   }
   const addOptions: AddWorktreeOptions = {
     ...preparedWorktreeOptions,
+    ...(args.base.orphan ? { orphan: true } : {}),
     ...(args.checkoutExistingBranch ? { checkoutExistingBranch: true } : {}),
     ...(args.request.branchIntent === 'open-existing-v2' && !args.checkoutExistingBranch
       ? { trackRemoteBranch: true }
@@ -139,6 +151,20 @@ export async function createRuntimeLocalGitWorktree(args: {
   let addResult: AddWorktreeResult
   try {
     addResult = await args.timing.time('git_worktree_add', async () => {
+      // Orphan creation has no base commit; prepared checkouts would copy from one that cannot exist.
+      if (args.base.orphan) {
+        return (
+          (await addWorktree(
+            args.repo.path,
+            args.worktreePath,
+            args.branchName,
+            undefined,
+            false,
+            false,
+            addOptions
+          )) ?? {}
+        )
+      }
       // Exact mode skips prepared checkouts so the final write is a non-forcing `worktree add -b`.
       if (
         sparseDirectories.length > 0 ||
