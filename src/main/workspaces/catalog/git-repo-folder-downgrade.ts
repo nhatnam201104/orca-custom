@@ -1,8 +1,7 @@
-import { existsSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   getRepoExecutionHostId,
+  getRepoRoutingConnectionId,
   LOCAL_EXECUTION_HOST_ID
 } from '../../../shared/execution-host/execution-host'
 import { isWslUncPath } from '../../../shared/file-access/wsl-paths'
@@ -11,6 +10,7 @@ import type { Repo } from '../../../shared/repository/repo-types'
 import type { Store } from '../../persistence/loading-store/store'
 import { probeGitRepoAsync } from '../../git/repositories/discovery/repo-detection'
 import { gitRefusedNotARepository } from '../../git/repositories/discovery/repo-not-a-repository-refusal'
+import { localWorktreePathPresence } from './local-worktree-path-presence'
 
 /**
  * A stored Git project whose folder definitively stopped being a repository downgrades to a
@@ -25,21 +25,18 @@ export async function downgradeLocalGitProjectWithoutRepo(
 ): Promise<Repo | null> {
   if (
     !isGitRepoKind(repo) ||
-    repo.connectionId ||
+    getRepoRoutingConnectionId(repo) ||
     getRepoExecutionHostId(repo) !== LOCAL_EXECUTION_HOST_ID ||
     isWslUncPath(repo.path)
   ) {
     return null
   }
-  // The .git marker short-circuits the common path; only marker-less folders pay for the Git probe.
-  if (existsSync(join(repo.path, '.git'))) {
-    return null
-  }
-  try {
-    if (!(await stat(repo.path)).isDirectory()) {
-      return null
-    }
-  } catch {
+  const [projectPath, gitMarker] = await Promise.all([
+    localWorktreePathPresence(repo.path),
+    localWorktreePathPresence(join(repo.path, '.git'))
+  ])
+  // Why: only a plain directory without a .git marker pays for the Git probe; anything unverifiable keeps the Git kind.
+  if (projectPath !== 'directory' || gitMarker !== 'missing') {
     return null
   }
   const probe = await probeGitRepoAsync(repo.path)
