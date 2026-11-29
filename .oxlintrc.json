@@ -346,6 +346,7 @@
         "**/*.spec.tsx",
         "**/*.test.mts",
         "**/*.test.cts",
+        "**/*.node-test.mjs",
         "**/*.spec.mts",
         "**/*.spec.cts"
       ],

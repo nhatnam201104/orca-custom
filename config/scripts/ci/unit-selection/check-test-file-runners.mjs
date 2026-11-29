@@ -56,6 +56,14 @@ const NON_UNIT_TEST_RUNNERS = [
     mirrors: ["'tests/tools/benchmarks/bot-chat-tree/bot-chat-tree-notices-benchmark.ts'"]
   },
   {
+    // Plain node:test files (the bridge runs on MSW's bundled Node, not vitest); the name keeps vitest's
+    // *.test.mjs glob off them. setup-bridge.cmd and the MSW sync workflow run them.
+    name: 'MSW Agent bridge (node --test)',
+    include: ['config/scripts/msw-agent/bridge/test/*.node-test.mjs'],
+    sources: ['config/scripts/msw-agent/bridge/package.json'],
+    mirrors: ['test/*.node-test.mjs']
+  },
+  {
     name: 'mobile',
     include: ['mobile/src/**/*.test.ts', 'mobile/src/**/*.test.tsx', 'mobile/scripts/**/*.test.ts'],
     sources: ['mobile/vitest.config.ts'],

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { getAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
+import { IS_MSW_BUILD } from '../../../shared/app-lifecycle/identity/build-identity'
 import type { CliInstallStatus } from '../../../shared/cli/cli-install-types'
 import {
   hasAppImagePathEnvironment,
@@ -126,6 +127,10 @@ export abstract class CliInstallLocation {
   }
 
   protected resolveInstallSpec(): InstallSpec | null {
+    // The MSW build registers no shell command, so it can never shadow an official `orca` on PATH.
+    if (IS_MSW_BUILD) {
+      return null
+    }
     const commandPath = this.resolveCommandPath()
     if (!commandPath) {
       return null

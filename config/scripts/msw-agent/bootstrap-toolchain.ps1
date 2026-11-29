@@ -1,0 +1,120 @@
+<#
+.SYNOPSIS
+  Installs the pinned Node, Bun and pnpm into a per-user folder, verified by checksum.
+
+.DESCRIPTION
+  Never touches the system's global Node, Bun or pnpm. Everything lands in
+  -ToolchainDir (default %LOCALAPPDATA%\orca-msw\toolchain, or $env:ORCA_MSW_TOOLCHAIN_DIR)
+  and the matching env.cmd / env.ps1 / env.sh files are written next to it.
+  Idempotent: a tool already at the pinned version is left alone.
+#>
+param([string]$ToolchainDir)
+
+. (Join-Path $PSScriptRoot 'lib-common.ps1')
+
+# Keep in sync with package.json (engines.node, packageManager) and the CI Bun pin.
+$NodeVersion = '24.22.3'
+$BunVersion = '1.4.4'
+$PnpmVersion = '12.18.0'
+
+if (-not $ToolchainDir) { $ToolchainDir = Get-ToolchainDir }
+$ToolchainDir = [IO.Path]::GetFullPath($ToolchainDir)
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+
+function Get-ExpectedHash([string]$SumsUrl, [string]$FileName, [string]$WorkDir) {
+  $sums = Join-Path $WorkDir 'SHASUMS256.txt'
+  Invoke-WebRequest -UseBasicParsing -Uri $SumsUrl -OutFile $sums
+  foreach ($line in Get-Content -LiteralPath $sums) {
+    if ($line -match '^([0-9a-fA-F]{64})\s+\*?(\S+)\s*$' -and $Matches[2] -eq $FileName) { return $Matches[1].ToLowerInvariant() }
+  }
+  throw "No checksum for $FileName in $SumsUrl."
+}
+
+# Downloads $ArchiveUrl, verifies it against $SumsUrl, and extracts it into a fresh folder under $WorkDir.
+function Get-VerifiedArchive([string]$ArchiveUrl, [string]$SumsUrl, [string]$WorkDir) {
+  $fileName = $ArchiveUrl.Substring($ArchiveUrl.LastIndexOf('/') + 1)
+  $zip = Join-Path $WorkDir $fileName
+  Write-Host "    downloading $ArchiveUrl"
+  Invoke-WebRequest -UseBasicParsing -Uri $ArchiveUrl -OutFile $zip
+  $expected = Get-ExpectedHash $SumsUrl $fileName $WorkDir
+  $actual = Get-Sha256 $zip
+  if ($actual -ne $expected) { throw "Checksum mismatch for $fileName (expected $expected, got $actual). Refusing to install." }
+  Write-Ok "sha256 verified for $fileName"
+  $extracted = Join-Path $WorkDir 'extracted'
+  Expand-Archive -LiteralPath $zip -DestinationPath $extracted -Force
+  return $extracted
+}
+
+function Get-ToolVersion([string]$Exe, [string[]]$VersionArgs) {
+  if (-not (Test-Path -LiteralPath $Exe)) { return $null }
+  try { return ((& $Exe @VersionArgs 2>$null) | Select-Object -First 1).ToString().Trim() } catch { return $null }
+}
+
+function Install-Node([string]$WorkDir) {
+  $exe = Join-Path $ToolchainDir 'node\node.exe'
+  if ((Get-ToolVersion $exe @('--version')) -eq "v$NodeVersion") { Write-Ok "Node v$NodeVersion already installed"; return }
+  Write-Step "Installing Node v$NodeVersion"
+  $base = "https://nodejs.org/dist/v$NodeVersion"
+  $extracted = Get-VerifiedArchive "$base/node-v$NodeVersion-win-x64.zip" "$base/SHASUMS256.txt" (New-Item -ItemType Directory -Path (Join-Path $WorkDir 'node') -Force).FullName
+  $inner = Join-Path $extracted "node-v$NodeVersion-win-x64"
+  if (Test-Path -LiteralPath (Join-Path $ToolchainDir 'node')) { Remove-Item -LiteralPath (Join-Path $ToolchainDir 'node') -Recurse -Force }
+  Move-Item -LiteralPath $inner -Destination (Join-Path $ToolchainDir 'node')
+}
+
+function Install-Bun([string]$WorkDir) {
+  $exe = Join-Path $ToolchainDir 'bin\bun.exe'
+  if ((Get-ToolVersion $exe @('--version')) -eq $BunVersion) { Write-Ok "Bun $BunVersion already installed"; return }
+  Write-Step "Installing Bun $BunVersion"
+  $base = "https://github.com/oven-sh/bun/releases/download/bun-v$BunVersion"
+  $extracted = Get-VerifiedArchive "$base/bun-windows-x64.zip" "$base/SHASUMS256.txt" (New-Item -ItemType Directory -Path (Join-Path $WorkDir 'bun') -Force).FullName
+  New-Item -ItemType Directory -Path (Join-Path $ToolchainDir 'bin') -Force | Out-Null
+  Copy-Item -LiteralPath (Join-Path $extracted 'bun-windows-x64\bun.exe') -Destination $exe -Force
+}
+
+function Install-Pnpm {
+  $nodeDir = Join-Path $ToolchainDir 'node'
+  $pnpmCmd = Join-Path $nodeDir 'pnpm.cmd'
+  if ((Get-ToolVersion $pnpmCmd @('--version')) -eq $PnpmVersion) { Write-Ok "pnpm $PnpmVersion already installed"; return }
+  Write-Step "Installing pnpm $PnpmVersion into the toolchain Node"
+  # --prefix + a throwaway userconfig keep the user's own npm settings and global prefix out of this.
+  $npm = Join-Path $nodeDir 'npm.cmd'
+  $emptyRc = Join-Path $ToolchainDir 'empty.npmrc'
+  Set-Content -LiteralPath $emptyRc -Value '' -Encoding ASCII
+  $env:PATH = "$nodeDir;$env:PATH"
+  Invoke-Checked 'npm install pnpm' { & $npm install --global "pnpm@$PnpmVersion" --prefix $nodeDir --userconfig $emptyRc --no-audit --no-fund }
+}
+
+function ConvertTo-UnixPath([string]$Path) {
+  $full = [IO.Path]::GetFullPath($Path)
+  return ('/' + $full.Substring(0, 1).ToLowerInvariant() + $full.Substring(2).Replace('\', '/'))
+}
+
+function Write-EnvFiles {
+  $dir = $ToolchainDir
+  $cmd = "@rem Generated by bootstrap-toolchain.ps1. In cmd.exe: call `"$dir\env.cmd`"`r`n@set `"PATH=$dir\node;$dir\bin;%PATH%`"`r`n"
+  $ps1 = "# Generated by bootstrap-toolchain.ps1. In PowerShell: . `"$dir\env.ps1`"`r`n`$env:PATH = `"$dir\node;$dir\bin;`$env:PATH`"`r`n"
+  $unix = ConvertTo-UnixPath $dir
+  $sh = "# Generated by bootstrap-toolchain.ps1. In Git Bash: . `"$unix/env.sh`"`nexport PATH=`"$unix/node:$unix/bin:`$PATH`"`n"
+  Set-Content -LiteralPath (Join-Path $dir 'env.cmd') -Value $cmd -Encoding ASCII -NoNewline
+  Set-Content -LiteralPath (Join-Path $dir 'env.ps1') -Value $ps1 -Encoding ASCII -NoNewline
+  Set-Content -LiteralPath (Join-Path $dir 'env.sh') -Value $sh -Encoding ASCII -NoNewline
+  Write-Ok "wrote env.cmd, env.ps1, env.sh in $dir"
+}
+
+Write-Step "Toolchain folder: $ToolchainDir"
+New-Item -ItemType Directory -Path $ToolchainDir -Force | Out-Null
+$workDir = Join-Path ([IO.Path]::GetTempPath()) ("orca-msw-toolchain-" + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $workDir | Out-Null
+try {
+  Install-Node $workDir
+  Install-Bun $workDir
+  Install-Pnpm
+  Write-EnvFiles
+} finally {
+  Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+Write-Step 'Toolchain ready'
+Write-Host "    node $(Get-ToolVersion (Join-Path $ToolchainDir 'node\node.exe') @('--version')), bun $(Get-ToolVersion (Join-Path $ToolchainDir 'bin\bun.exe') @('--version')), pnpm $(Get-ToolVersion (Join-Path $ToolchainDir 'node\pnpm.cmd') @('--version'))"

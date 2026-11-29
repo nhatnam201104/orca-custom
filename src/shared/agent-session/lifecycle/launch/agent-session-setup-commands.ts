@@ -120,6 +120,8 @@ export const AGENT_SESSION_SETUP_COMMANDS = [
     slashCommand: '/login',
     installCommand: 'npm install -g @tencent-ai/codebuddy-code'
   },
+  // `msw-acp login` opens the MSW Agent desktop app to sign in; MSW ships no CLI installer.
+  { agent: 'msw', loginCommand: ['msw-acp', 'login'] },
   // An `agy` login signs in only chats on agy's own home (`system`); Orca's homes keep their own.
   {
     agent: 'antigravity',

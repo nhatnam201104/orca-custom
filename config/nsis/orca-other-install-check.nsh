@@ -38,7 +38,36 @@
   StrCpy ${OUT} "none"
   !insertmacro ORCA_CHECK_ONE_REGISTRATION ${ORCA_OTHER_INSTALL_HKCU} HKCU ${OUT}
   !insertmacro ORCA_CHECK_ONE_REGISTRATION ${ORCA_OTHER_INSTALL_HKLM} HKLM ${OUT}
+  ; Only a build that is not the official one needs to look for the official Orca.
+  !if "${APP_FILENAME}" != "Orca"
+    !insertmacro ORCA_CHECK_OFFICIAL_REGISTRATION ${ORCA_OTHER_INSTALL_HKCU} HKCU ${OUT}
+    !insertmacro ORCA_CHECK_OFFICIAL_REGISTRATION ${ORCA_OTHER_INSTALL_HKLM} HKLM ${OUT}
+  !endif
   Pop $R7
   Pop $R6
   Pop $R5
+!macroend
+
+; The self-managed Orca MSW build has its own app GUID, so the checks above never see an official Orca. The
+; official build's agent-hook scripts live in the same ~/.orca\agent-hooks, so a registered official Orca
+; counts as another install: Orca MSW must not take the shared hook entries out from under it.
+; Keep the GUID equal to the one electron-builder derives from the official appId com.stablyai.orca.
+!define ORCA_OFFICIAL_INSTALL_REGISTRY_KEY "Software\2b325ec9-0ed1-575f-ad70-e08307aee879"
+!define ORCA_OFFICIAL_EXECUTABLE "Orca.exe"
+
+!macro ORCA_CHECK_OFFICIAL_REGISTRATION HKEY HIVE OUT
+  ${if} ${OUT} == "none"
+    System::Call 'advapi32::RegOpenKeyEx(p ${HKEY}, t "${ORCA_OFFICIAL_INSTALL_REGISTRY_KEY}", i 0, i ${ORCA_OTHER_INSTALL_KEY_READ_64}, *p .R6) i .R7'
+    ${if} $R7 == 0
+      System::Call 'advapi32::RegCloseKey(p R6)'
+      ReadRegStr $R5 ${HIVE} "${ORCA_OFFICIAL_INSTALL_REGISTRY_KEY}" InstallLocation
+      ${if} $R5 == ""
+        StrCpy ${OUT} "unknown"
+      ${elseIf} ${FileExists} "$R5\${ORCA_OFFICIAL_EXECUTABLE}"
+        StrCpy ${OUT} "other"
+      ${endIf}
+    ${elseIf} $R7 != ${ORCA_ERROR_FILE_NOT_FOUND}
+      StrCpy ${OUT} "unknown"
+    ${endIf}
+  ${endIf}
 !macroend

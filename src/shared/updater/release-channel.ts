@@ -23,6 +23,12 @@ export const HOURLY_RELEASE_REPO = 'stablyai/orca-hourly'
 export const DAILY_RELEASE_REPO = 'stablyai/orca-daily'
 export const ADHOC_RELEASE_REPO = 'stablyai/orca-adhoc'
 export const MAIN_RELEASE_REPO = 'stablyai/orca'
+// Substituted by electron-vite for the self-managed MSW build only (config/msw-build-identity.cjs).
+declare const ORCA_UPDATE_REPO: string | null | undefined
+/** Repo the updater, release picker and release notes follow. The self-managed MSW build substitutes its own
+ *  releases-only repo at compile time; the typeof guard keeps tests and CLI bundles on the official repo. */
+export const UPDATE_RELEASE_REPO =
+  typeof ORCA_UPDATE_REPO === 'string' && ORCA_UPDATE_REPO ? ORCA_UPDATE_REPO : MAIN_RELEASE_REPO
 
 /** The dev channels, each published to its own repo rather than the main one. */
 const DEDICATED_REPO_CHANNELS = ['hourly', 'daily', 'adhoc'] as const
@@ -30,8 +36,8 @@ const DEDICATED_REPO_CHANNELS = ['hourly', 'daily', 'adhoc'] as const
 export type DedicatedRepoChannel = (typeof DEDICATED_REPO_CHANNELS)[number]
 
 const CHANNEL_RELEASE_REPOS: Record<ReleaseChannel, string> = {
-  stable: MAIN_RELEASE_REPO,
-  rc: MAIN_RELEASE_REPO,
+  stable: UPDATE_RELEASE_REPO,
+  rc: UPDATE_RELEASE_REPO,
   hourly: HOURLY_RELEASE_REPO,
   daily: DAILY_RELEASE_REPO,
   adhoc: ADHOC_RELEASE_REPO
@@ -189,7 +195,7 @@ export function getVersionChannel(version: string): ReleaseChannel | null {
 /** Dev tags need their publishing repo or links 404. Missing versions use the releases list; latest can fail during GitHub API degradation. */
 export function getReleaseNotesUrlForVersion(version: string | null): string {
   const channel = version ? getVersionChannel(version) : null
-  const repo = channel ? getReleaseRepoForChannel(channel) : MAIN_RELEASE_REPO
+  const repo = channel ? getReleaseRepoForChannel(channel) : UPDATE_RELEASE_REPO
   return version
     ? `https://github.com/${repo}/releases/tag/v${normalizeTagToVersion(version)}`
     : `https://github.com/${repo}/releases`

@@ -1,0 +1,231 @@
+name: MSW Sync Upstream
+
+# Keeps main equal to "the newest upstream stable release + the MSW commits".
+#
+# Daily (and on demand) it looks for a stable stablyai/orca tag newer than config/scripts/msw-agent/updates/upstream-base-tag.txt,
+# merges that tag into a fresh sync/<tag> branch, runs the MSW checks, and only then fast-forwards main and
+# triggers the build-and-publish workflow. A merge conflict or a failed check never publishes: it opens a
+# GitHub Issue instead. Upstream itself is never pushed to main.
+#
+# Only GITHUB_TOKEN is used here. It cannot change files under .github/workflows, so those stay exactly as main
+# has them: this fork owns its workflows and upstream workflow changes are deliberately not merged.
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Merge and check only; do not move main or publish.
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msw-sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_URL: https://github.com/stablyai/orca.git
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      has_update: ${{ steps.detect.outputs.has_update }}
+      conflict: ${{ steps.merge.outputs.conflict }}
+      tag: ${{ steps.detect.outputs.latest }}
+      branch: ${{ steps.merge.outputs.branch }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          # Blobs are fetched on demand: the merge only touches the files that differ.
+          filter: blob:none
+
+      - name: Look for a newer upstream release
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$(tr -d '[:space:]' < config/scripts/msw-agent/updates/upstream-base-tag.txt)"
+          latest="$(git ls-remote --tags "$UPSTREAM_URL" 'refs/tags/v*' | node config/scripts/msw-agent/updates/upstream-tags.mjs latest)"
+          echo "base=$base latest=$latest"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if node config/scripts/msw-agent/updates/upstream-tags.mjs newer "$latest" "$base"; then
+            echo "has_update=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_update=false" >> "$GITHUB_OUTPUT"
+            echo "main is already based on $base; nothing to sync."
+          fi
+
+      - name: Merge the upstream tag into a sync branch
+        id: merge
+        if: steps.detect.outputs.has_update == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.detect.outputs.latest }}
+        run: |
+          set -uo pipefail
+          git config user.name "msw-sync[bot]"
+          git config user.email "msw-sync@users.noreply.github.com"
+          branch="sync/$TAG"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          git fetch --filter=blob:none --no-tags "$UPSTREAM_URL" "+refs/tags/$TAG:refs/tags/upstream-$TAG"
+          git switch -c "$branch"
+          if ! git merge --no-commit --no-ff "refs/tags/upstream-$TAG"; then
+            echo "merge reported conflicts; the workflow directory is resolved next"
+          fi
+          # This fork owns .github/workflows (GITHUB_TOKEN may not push upstream edits to them).
+          git rm -rf --cached -q .github/workflows
+          rm -rf .github/workflows
+          git checkout main -- .github/workflows
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "::error::Merge conflicts in: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt"
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            echo "conflicts<<EOF" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/conflicts.txt" >> "$GITHUB_OUTPUT"
+            echo "EOF" >> "$GITHUB_OUTPUT"
+            git merge --abort || true
+            exit 0
+          fi
+          echo "$TAG" > config/scripts/msw-agent/updates/upstream-base-tag.txt
+          git add config/scripts/msw-agent/updates/upstream-base-tag.txt
+          git commit -q -m "chore: merge upstream $TAG"
+          git push --force origin "$branch"
+          echo "conflict=false" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: prepare
+    if: needs.prepare.outputs.has_update == 'true' && needs.prepare.outputs.conflict == 'false'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the sync branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.branch }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/setup@v2
+        with:
+          install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          check-latest: true
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: pnpm install --frozen-lockfile
+
+      - name: Bridge dependencies
+        shell: bash
+        working-directory: config/scripts/msw-agent/bridge
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: Bridge unit tests
+        shell: bash
+        working-directory: config/scripts/msw-agent/bridge
+        run: npm test
+
+      - name: Typecheck
+        shell: bash
+        run: pnpm typecheck
+
+      - name: Targeted tests
+        shell: bash
+        run: |
+          pnpm exec vitest run --config config/vitest.config.ts \
+            src/main/msw src/main/acp src/main/updater src/shared/updater src/shared/bots \
+            config/scripts/msw-agent
+
+  promote:
+    needs: [prepare, verify]
+    if: needs.verify.result == 'success' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the sync branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.branch }}
+          fetch-depth: 0
+          filter: blob:none
+
+      # A fast-forward only: if main moved while the checks ran, this fails and the next run starts over.
+      - name: Fast-forward main
+        shell: bash
+        run: git push origin HEAD:refs/heads/main
+
+  publish:
+    needs: [prepare, promote]
+    if: needs.promote.result == 'success'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/msw-build-publish.yml
+    with:
+      ref: main
+    secrets:
+      RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+
+  report-failure:
+    needs: [prepare, verify, promote, publish]
+    if: always() && (needs.prepare.outputs.conflict == 'true' || needs.verify.result == 'failure' || needs.promote.result == 'failure' || needs.publish.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue for the failed sync
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          CONFLICT: ${{ needs.prepare.outputs.conflict }}
+          VERIFY: ${{ needs.verify.result }}
+          PROMOTE: ${{ needs.promote.result }}
+          PUBLISH: ${{ needs.publish.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="MSW sync to upstream $TAG failed"
+          gh label create msw-sync --color B60205 --description "Upstream sync needs attention" --force
+          if [ -n "$(gh issue list --label msw-sync --state open --search "\"$title\" in:title" --json number --jq '.[].number')" ]; then
+            echo "An issue for $TAG is already open."
+            exit 0
+          fi
+          if [ "$CONFLICT" = "true" ]; then
+            reason="Merging upstream $TAG into main conflicts. Nothing was published; main is unchanged."
+          elif [ "$VERIFY" = "failure" ]; then
+            reason="The merge is clean but the checks failed on branch sync/$TAG. Nothing was published; main is unchanged."
+          elif [ "$PROMOTE" = "failure" ]; then
+            reason="The checks passed but main could not be fast-forwarded (it moved during the run). The next scheduled run retries."
+          else
+            reason="main was updated to $TAG but building or publishing the installer failed. Re-run the MSW Build and Publish workflow on main."
+          fi
+          gh issue create --title "$title" --label msw-sync --body "$reason
+
+          Run: $RUN_URL
+
+          Resolve it locally: git fetch https://github.com/stablyai/orca.git tag $TAG, merge it into main, keep .github/workflows as main has it, set config/scripts/msw-agent/updates/upstream-base-tag.txt to $TAG, run the checks, and push main."

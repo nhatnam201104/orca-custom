@@ -1,0 +1,24 @@
+{
+  "name": "msw-orca",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MSW Agent for Orca: headless engine manager + ACP bridge (msw-acp)",
+  "bin": {
+    "msw-acp": "src/msw-acp.mjs",
+    "msw-engine": "src/cli.mjs"
+  },
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/*.node-test.mjs\"",
+    "engine:status": "node src/cli.mjs status",
+    "engine:start": "node src/cli.mjs start",
+    "engine:stop": "node src/cli.mjs stop",
+    "e2e": "node test/e2e/acp-e2e.mjs"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.12.0"
+  },
+  "engines": {
+    "node": ">=20.11"
+  }
+}

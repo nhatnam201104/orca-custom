@@ -1,7 +1,9 @@
 import { readdirSync } from 'node:fs'
 import { win32 } from 'node:path'
+import { BUILD_APP_NAME } from '../../../shared/app-lifecycle/identity/build-identity'
 
-const UNINSTALLER_NAME = 'Uninstall Orca.exe'
+// electron-builder names the uninstaller after productName.
+const UNINSTALLER_NAME = `Uninstall ${BUILD_APP_NAME}.exe`
 const INSTALL_DIRECTORIES = new Set(['locales', 'resources'])
 // Exact names for Electron's non-binary top-level files: a broad .txt/.json/.html/.log match would
 // let user documents pass, and the next RMDir /r of InstallLocation would delete them.

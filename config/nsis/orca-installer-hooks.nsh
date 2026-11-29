@@ -108,7 +108,7 @@
 
 ; Relocated hosts escape $INSTDIR’s process/file sweep, surviving updates but requiring real-uninstall cleanup.
 ; Keep ${isUpdated}: uninstallOldVersion runs this hook on every update and must preserve terminals.
-; Sync LOCALAPPDATA root with LOCAL_HOST_ROOT_NAME in src/main/daemon/daemon-host-relocation.ts;
+; Sync LOCALAPPDATA root (${APP_FILENAME}: Orca, or Orca MSW) with LOCAL_HOST_ROOT_NAME in src/main/daemon/executable-host/windows/daemon-host-relocation.ts;
 ; see docs/reference/windows-daemon-host-relocation.md.
 !macro customUnInstall
   ${ifNot} ${isUpdated}
@@ -124,10 +124,18 @@
     ${else}
       StrCpy $2 '/FI "USERNAME eq $1"'
     ${endIf}
-    nsExec::Exec 'taskkill /F /IM "${APP_EXECUTABLE_FILENAME}" $2'
-    Pop $0
-    nsExec::Exec 'taskkill /F /IM "orca-terminal-daemon.exe" $2'
-    Pop $0
+    ; Only the official build owns the image names Orca.exe and orca-terminal-daemon.exe. Any other build (Orca
+    ; MSW) ships the same Orca.exe, so it stops only processes whose image lives under its own install folder or
+    ; its own relocated-host root, and never matches a name an installed official Orca shares.
+    !if "${APP_FILENAME}" == "Orca"
+      nsExec::Exec 'taskkill /F /IM "${APP_EXECUTABLE_FILENAME}" $2'
+      Pop $0
+      nsExec::Exec 'taskkill /F /IM "orca-terminal-daemon.exe" $2'
+      Pop $0
+    !else
+      nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "$$roots = @('$INSTDIR\', '$LOCALAPPDATA\${APP_FILENAME}\'); Get-CimInstance Win32_Process | Where-Object { $$image = $$_.ExecutablePath; $$image -and ($$roots | Where-Object { $$image.StartsWith($$_, [StringComparison]::OrdinalIgnoreCase) }) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+      Pop $0
+    !endif
     ; WSL hosts: the detached wsl.exe holders and each host's server keep their distros running. Orca
     ; ends only the holders its profile recorded, each checked by pid, start time and command line.
     ; The last install for this user also stops each recorded host's server in a running distro: the
@@ -194,8 +202,8 @@
     Pop $0
     ; Give the OS a moment to release the image lock before removing the tree.
     Sleep 500
-    RMDir /r "$LOCALAPPDATA\Orca\daemon-host"
-    RMDir /r "$LOCALAPPDATA\Orca\daemon-host-profiles"
+    RMDir /r "$LOCALAPPDATA\${APP_FILENAME}\daemon-host"
+    RMDir /r "$LOCALAPPDATA\${APP_FILENAME}\daemon-host-profiles"
   ${endIf}
   ; customInstall rewrites associations on every update, so remove them during uninstallOldVersion too.
   DeleteRegKey SHELL_CONTEXT "Software\Classes\${MARKDOWN_PROGID}"

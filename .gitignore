@@ -39,6 +39,8 @@ native/windows-security/bin/
 
 .pnpm-store/
 package-lock.json
+# The MSW Agent bridge is a standalone npm package; its lockfile pins the install.
+!config/scripts/msw-agent/bridge/package-lock.json
 
 .env
 .env.local
@@ -108,6 +110,7 @@ docs/**
 !docs/agents-md-refs/**
 !docs/agent-skill-sharing-implementation-checklist.md
 !docs/mobile-terminal-shortcut-bar.md
+!docs/msw-agent-windows-setup.md
 
 .stably/*
 !.stably/docs/

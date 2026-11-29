@@ -1,0 +1,182 @@
+name: MSW Build and Publish
+
+# Builds the unsigned "Orca MSW" Windows installer. Mirrors dev-channel-win-build.yml (same pnpm, Node, cache,
+# install and build steps) minus everything that needs upstream secrets: no SignPath, no telemetry or
+# diagnostics tokens, no upstream release. With zero secrets it uploads the installer as a workflow artifact.
+#
+# Publishing: on main, when the RELEASES_TOKEN secret exists (a fine-grained PAT with Contents read/write on the
+# public releases-only repo only), the installer, latest.yml and the blockmap go to a GitHub Release there,
+# which is the feed the installed app's updater reads. The version comes from msw-version.mjs (see
+# docs/msw-agent-windows-setup.md). The default GITHUB_TOKEN is used for everything else.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Branch or SHA to build; empty builds the triggering ref.
+        required: false
+        type: string
+        default: ''
+    secrets:
+      RELEASES_TOKEN:
+        required: false
+  push:
+    branches:
+      - main
+      - feat/msw-agent
+
+permissions:
+  contents: read
+
+concurrency:
+  # One build per ref; publishing runs never cancel each other so version numbers stay unique.
+  group: msw-build-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASES_REPO: ${{ vars.MSW_RELEASES_REPO || 'nhatnam201104/orca-custom-releases' }}
+
+jobs:
+  build-win:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      ORCA_MSW_BUILD: '1'
+      ORCA_MSW_UPDATE_REPO: ${{ vars.MSW_RELEASES_REPO || 'nhatnam201104/orca-custom-releases' }}
+      ORCA_BACKGROUND_LAUNCH: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      # The version is derived from the upstream release this branch is based on plus the releases already
+      # published, so a rebuild of the same upstream release still gets a higher, update-eligible version.
+      - name: Resolve the MSW version
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="$(tr -d '[:space:]' < config/scripts/msw-agent/updates/upstream-base-tag.txt)"
+          existing="$(gh release list --repo "$RELEASES_REPO" --limit 200 --json tagName --jq '.[].tagName' 2>/dev/null || true)"
+          version="$(node config/scripts/msw-agent/updates/msw-version.mjs next --upstream "$base" --existing "$(echo "$existing" | tr '\n' ',')")"
+          echo "Upstream base $base -> Orca MSW $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "ORCA_LOCAL_BUILD_VERSION=$version" >> "$GITHUB_ENV"
+          echo "ORCA_BUILD_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      # pnpm must be on PATH before setup-node so setup-node can locate the store.
+      - name: Setup pnpm
+        uses: pnpm/setup@v2
+        with:
+          install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          check-latest: true
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            mobile/pnpm-lock.yaml
+
+      # Electron and builder releases fix what this downloads; the lockfile churns far more often.
+      - name: Resolve electron-builder download versions
+        id: eb-versions
+        shell: bash
+        run: node -p "const d = require('./package.json').devDependencies; 'versions=electron' + d.electron + '-builder' + d['electron-builder']" >> "$GITHUB_OUTPUT"
+
+      - name: Cache electron-builder downloads
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: electron-builder-win-${{ steps.eb-versions.outputs.versions }}
+          restore-keys: |
+            electron-builder-win-
+
+      - name: Prune stale Electron downloads
+        shell: bash
+        run: node config/scripts/electron-installation/prune-electron-download-cache.mjs
+
+      # Retry transient Electron CDN failures during install.
+      - name: Install dependencies
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: pnpm install --frozen-lockfile
+
+      # Build needs out/mobile-web from mobile's React Native/Expo install.
+      - uses: ./.github/actions/install-mobile-dependencies
+
+      # Same build as dev-channel-win-build.yml: native helpers (Rust launcher and agent hook) plus the JavaScript bundles.
+      - name: Build app
+        shell: bash
+        run: pnpm build:release
+
+      # Unsigned by design: the SignPath hook is inert without its relay env, and --publish never uploads nothing.
+      - name: Package the Windows installer
+        shell: pwsh
+        run: |
+          node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm exec electron-builder --config config/electron-builder.config.cjs --win --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Validate the installer and update manifest
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for required in orca-windows-setup.exe orca-windows-setup.exe.blockmap latest.yml; do
+            if [[ ! -s "dist/$required" ]]; then
+              echo "::error::Missing or empty dist/$required"
+              exit 1
+            fi
+          done
+          if ! grep -qx "version: $VERSION" dist/latest.yml; then
+            echo "::error::dist/latest.yml does not carry version $VERSION"
+            cat dist/latest.yml
+            exit 1
+          fi
+          ls -l dist/orca-windows-setup.exe*
+
+      - name: Upload the installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: orca-msw-windows-installer
+          path: |
+            dist/orca-windows-setup.exe
+            dist/orca-windows-setup.exe.blockmap
+            dist/latest.yml
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      # Publishing needs the secret and main: other branches and zero-secret forks stop at the artifact.
+      - name: Publish the release
+        if: env.HAS_RELEASES_TOKEN == 'true' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          base="$(tr -d '[:space:]' < config/scripts/msw-agent/updates/upstream-base-tag.txt)"
+          gh release create "v$VERSION" \
+            dist/orca-windows-setup.exe dist/orca-windows-setup.exe.blockmap dist/latest.yml \
+            --repo "$RELEASES_REPO" \
+            --title "Orca MSW $VERSION" \
+            --notes "Orca MSW $VERSION, built from upstream Orca $base plus the MSW Agent changes. Unsigned installer." \
+            --latest

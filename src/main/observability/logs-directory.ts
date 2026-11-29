@@ -1,6 +1,7 @@
 import { getAppEnvironment, hasAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
+import { buildFolderName } from '../../shared/app-lifecycle/identity/build-identity'
 
 // Use the environment port for plain Node hosts. Keep userData/logs on macOS
 // because Electron’s logs path would strand existing bundles.
@@ -10,12 +11,12 @@ function getUserDataDir(): string {
   }
   const home = homedir()
   if (platform() === 'darwin') {
-    return join(home, 'Library', 'Application Support', 'Orca')
+    return join(home, 'Library', 'Application Support', buildFolderName('Orca'))
   }
   if (platform() === 'win32') {
-    return join(process.env.APPDATA ?? home, 'Orca')
+    return join(process.env.APPDATA ?? home, buildFolderName('Orca'))
   }
-  return join(home, '.config', 'Orca')
+  return join(home, '.config', buildFolderName('Orca'))
 }
 
 export function getLogsDirectory(): string {

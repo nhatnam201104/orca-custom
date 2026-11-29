@@ -232,6 +232,13 @@ export const deliverCodeBuddyInstructions = givenEachStart(async ({ text, cwd })
   return {}
 })
 
+// MSW (an OpenHands fork) takes no system prompt over ACP and loads the folder's always-on
+// `.openhands/skills` when its conversation starts, which its bridge does at each chat's first prompt.
+export const deliverMswInstructions = givenEachStart(async ({ text, cwd }) => {
+  await writeFolderContextFile(cwd, join('.openhands', 'skills', 'orca.md'), 'MSW Agent', text)
+  return {}
+})
+
 // Copilot rebuilds them at every start from its instruction sources, so each launch passes the folder.
 // Only an instructions file applies at once: an AGENTS.md there counts as nested and loads on demand.
 export const deliverCopilotInstructions = givenEachStart(async ({ text, folder, env }) => {

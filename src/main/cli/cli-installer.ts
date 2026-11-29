@@ -14,6 +14,7 @@ import {
 } from './appimage/appimage-extracted-root'
 import { isAppImageStableLauncherReady } from './appimage/appimage-stable-launcher'
 import { CliPathRegistration } from './command-paths/cli-path-registration'
+import { IS_MSW_BUILD } from '../../shared/app-lifecycle/identity/build-identity'
 import { removeLinuxBareOrcaDispatcher } from './launchers/linux-bare-orca-dispatcher'
 
 export class CliInstaller extends CliPathRegistration {
@@ -45,7 +46,9 @@ export class CliInstaller extends CliPathRegistration {
         state: 'unsupported',
         currentTarget: null,
         unsupportedReason: 'platform_not_supported',
-        detail: 'CLI registration is not implemented on this platform.'
+        detail: IS_MSW_BUILD
+          ? 'Orca MSW does not register a shell command, so it cannot replace the official orca command.'
+          : 'CLI registration is not implemented on this platform.'
       }
     }
 

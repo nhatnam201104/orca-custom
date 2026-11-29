@@ -141,7 +141,11 @@ const devChannelRepo = isHourlyChannel
     : isAdhocChannel
       ? 'orca-adhoc'
       : null
-const appId = 'com.stablyai.orca'
+// ORCA_MSW_BUILD=1 builds the self-managed "Orca MSW" installer (config/msw-build-identity.cjs): its own
+// appId/productName (so it never overwrites an official Orca), its own releases repo, and no SignPath publisher.
+const msw = require('./msw-build-identity.cjs')
+const isMswBuild = msw.isMswBuild()
+const appId = isMswBuild ? msw.MSW_APP_ID : 'com.stablyai.orca'
 const featureWallResources = {
   from: 'resources/onboarding/feature-wall',
   to: 'onboarding/feature-wall'
@@ -279,14 +283,17 @@ const ORCA_MAC_TEAM_ID = '6CX3WHS9HZ'
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   appId,
-  productName: 'Orca',
-  protocols: [{ name: 'Orca', schemes: ['orca'] }],
+  productName: isMswBuild ? msw.MSW_PRODUCT_NAME : 'Orca',
+  // An official Orca owns orca:// (sign-in and share links); the MSW build registers no scheme.
+  ...(isMswBuild ? {} : { protocols: [{ name: 'Orca', schemes: ['orca'] }] }),
   toolsets: { appimage: '1.0.3' },
   ...(devChannelBuildVersion
-    ? { extraMetadata: { version: devChannelBuildVersion } }
+    ? { extraMetadata: { version: devChannelBuildVersion, ...msw.mswPackageMetadata() } }
     : localBuildVersion
-      ? { extraMetadata: { version: localBuildVersion } }
-      : {}),
+      ? { extraMetadata: { version: localBuildVersion, ...msw.mswPackageMetadata() } }
+      : isMswBuild
+        ? { extraMetadata: msw.mswPackageMetadata() }
+        : {}),
   directories: {
     buildResources: 'resources/build'
   },
@@ -643,9 +650,9 @@ module.exports = {
     // Sign hook signs nothing: it relays transient NSIS uninstaller files to CI SignPath; unset relay env leaves local/dev builds inert.
     signtoolOptions: {
       sign: signWindowsUninstallerViaSignPath,
-      ...(isWinDevChannel ? {} : { publisherName: 'SignPath Foundation' })
+      ...(isWinDevChannel || isMswBuild ? {} : { publisherName: 'SignPath Foundation' })
     },
-    ...(isWinDevChannel ? { verifyUpdateCodeSignature: false } : {}),
+    ...(isWinDevChannel || isMswBuild ? { verifyUpdateCodeSignature: false } : {}),
     extraResources: [
       ...commonExtraResources,
       ...windowsRuntimeResources,
@@ -879,7 +886,7 @@ module.exports = {
   // Dual-arch builds need target node-pty rebuilds or Intel Macs get arm64 binaries and posix_spawnp failure.
   // beforeBuild performs targeted rebuild then returns false to skip optional cpu-features.
   npmRebuild: true,
-  publish: {
+  publish: msw.mswPublishConfig() ?? {
     provider: 'github',
     owner: 'stablyai',
     repo: devChannelRepo ?? 'orca',

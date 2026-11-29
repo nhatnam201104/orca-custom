@@ -1,0 +1,329 @@
+/**
+ * ACP agent for MSW: session bookkeeping and the ACP method handlers.
+ * Transport-agnostic: `createBridge()` returns handlers; acp-server.mjs wires
+ * them to the SDK. Nothing here writes to stdout.
+ */
+import { randomUUID } from 'node:crypto'
+import { isAbsolute, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { ensureEngine as defaultEnsureEngine } from '../engine-manager.mjs'
+import { hasLoginToken as defaultHasLoginToken, mswStateDir } from '../msw-install.mjs'
+import { ACCESS_MODES, createMswApi } from './msw-api.mjs'
+import { EventStream } from './event-stream.mjs'
+import { promptToMswContent } from './event-mapper.mjs'
+import { runTurn } from './turn-runner.mjs'
+
+export const AUTH_METHOD_ID = 'msw-login'
+export const MODEL_CONFIG_ID = 'model'
+export const MODE_CONFIG_ID = 'mode'
+const DEFAULT_MODE = 'ask'
+const SHUTDOWN_STOP_TIMEOUT_MS = 2_000
+const FALLBACK_MODELS = Object.freeze([{ alias: 'balance', label: 'Balance' }])
+
+export const MODES = Object.freeze([
+  { id: 'ask', name: 'Ask', description: 'Ask before every action' },
+  { id: 'auto', name: 'Auto', description: 'Ask only for actions MSW rates as risky' },
+  { id: 'full', name: 'Full access', description: 'Never ask' }
+])
+
+/** Errors the SDK turns into JSON-RPC errors with these codes. */
+export class BridgeError extends Error {
+  constructor(code, message, data) {
+    super(message)
+    this.code = code
+    this.data = data
+  }
+}
+export const authRequired = () =>
+  new BridgeError(
+    -32000,
+    'Authentication required: sign in to MSW Agent first (run `msw-acp login`).'
+  )
+const invalidParams = (message) => new BridgeError(-32602, message)
+const sessionNotFound = (id) => new BridgeError(-32002, `Session not found: ${id}`)
+
+function modelOptions(status) {
+  const models = (status?.models ?? []).filter((m) => m.enabled !== false && m.maintenance !== true)
+  const list = models.length ? models : FALLBACK_MODELS
+  const current = list.some((m) => m.alias === status?.model) ? status.model : list[0].alias
+  return { list, current }
+}
+
+function modelConfig({ list, current }) {
+  return {
+    configOptions: [
+      {
+        id: MODEL_CONFIG_ID,
+        name: 'Model',
+        category: 'model',
+        type: 'select',
+        currentValue: current,
+        options: list.map((m) => ({
+          value: m.alias,
+          name: m.label ?? m.alias,
+          ...(m.description ? { description: m.description } : {})
+        }))
+      }
+    ],
+    models: {
+      currentModelId: current,
+      availableModels: list.map((m) => ({ modelId: m.alias, name: m.label ?? m.alias }))
+    }
+  }
+}
+
+/** The permission mode as a config option (category "mode"), mirroring MODES 1:1. */
+function modeConfigOption(modeId) {
+  return {
+    id: MODE_CONFIG_ID,
+    name: 'Mode',
+    category: 'mode',
+    type: 'select',
+    currentValue: modeId,
+    options: MODES.map((m) => ({
+      value: m.id,
+      name: m.name,
+      ...(m.description ? { description: m.description } : {})
+    }))
+  }
+}
+
+/** configOptions (model + mode) plus the legacy `models` field, from cached model info. */
+function configPayload(modeId, models) {
+  const { configOptions, models: legacyModels } = modelConfig(models)
+  return { configOptions: [...configOptions, modeConfigOption(modeId)], models: legacyModels }
+}
+
+export function createBridge({
+  version,
+  ensureEngine = defaultEnsureEngine,
+  hasLoginToken = defaultHasLoginToken,
+  apiFactory = createMswApi,
+  streamFactory = (url, sessionApiKey) => new EventStream(url, { sessionApiKey }),
+  log = (msg) => process.stderr.write(`[msw-acp] ${msg}\n`),
+  env = process.env
+} = {}) {
+  const sessions = new Map()
+  let api = null
+  let lastModels = null // last known model catalogue/status, so mode replies need no extra status call
+  const getApi = () => (api ??= apiFactory())
+
+  function session(id) {
+    const s = sessions.get(id)
+    if (!s) {
+      throw sessionNotFound(id)
+    }
+    return s
+  }
+
+  async function ensureConversation(s) {
+    if (!s.conversationId) {
+      // Record the id first: if the stream fails below, a retry reuses this conversation
+      // instead of leaving another empty one in the MSW app.
+      s.conversationId = (await getApi().createConversation({ workingDir: s.cwd, mode: s.mode })).id
+      log(`session ${s.id} -> MSW conversation ${s.conversationId}`)
+    }
+    if (s.stream) {
+      return
+    }
+    const stream = streamFactory(
+      getApi().eventsSocketUrl(s.conversationId),
+      getApi().sessionApiKey()
+    )
+    await stream.open() // closes itself on failure
+    if (!sessions.has(s.id)) {
+      stream.close() // session closed while we were connecting
+      throw sessionNotFound(s.id)
+    }
+    s.stream = stream
+  }
+
+  async function switchModel(s, value) {
+    const { list } = modelOptions(await getApi().status())
+    if (!list.some((m) => m.alias === value)) {
+      throw invalidParams(`Unknown or unavailable MSW model: ${value}`)
+    }
+    await getApi().setModel(value, s.conversationId ?? undefined)
+    return configPayload(s.mode, (lastModels = modelOptions(await getApi().status())))
+  }
+
+  /** The single mode-switching path: validate, apply to MSW when a conversation exists, then record it. */
+  async function applyMode(s, modeId) {
+    if (!ACCESS_MODES[modeId]) {
+      throw invalidParams(`Unknown mode: ${modeId}`)
+    }
+    if (s.conversationId) {
+      await getApi().applyAccessMode(s.conversationId, modeId)
+    } // apply first: stay in sync on failure
+    s.mode = modeId
+  }
+
+  return {
+    sessions,
+
+    initialize() {
+      const home = env.MSW_AGENT_HOME?.trim()
+      if (home && resolve(home).toLowerCase() !== resolve(mswStateDir(homedir())).toLowerCase()) {
+        throw new BridgeError(
+          -32603,
+          `MSW_AGENT_HOME must be ${mswStateDir(homedir())} (MSW does not support another home yet).`
+        )
+      }
+      return {
+        protocolVersion: 1,
+        agentInfo: { name: 'msw-agent', title: 'MSW Agent', version },
+        agentCapabilities: {
+          loadSession: false,
+          promptCapabilities: { image: true, embeddedContext: true },
+          sessionCapabilities: { delete: {}, close: {} } // the bridge implements session/delete and session/close
+        },
+        authMethods: [
+          {
+            id: AUTH_METHOD_ID,
+            name: 'Sign in to MSW',
+            description: 'Run `msw-acp login` to open MSW Agent and sign in.'
+          }
+        ]
+      }
+    },
+
+    authenticate() {
+      if (!hasLoginToken()) {
+        throw authRequired()
+      }
+      return {}
+    },
+
+    async newSession({ cwd }) {
+      if (typeof cwd !== 'string' || !isAbsolute(cwd)) {
+        throw invalidParams(`cwd must be an absolute path: ${cwd}`)
+      }
+      if (!hasLoginToken()) {
+        throw authRequired()
+      }
+      try {
+        await ensureEngine({ onStatus: log })
+      } catch (err) {
+        throw new BridgeError(-32603, `Could not start the MSW engine: ${err.message}`)
+      }
+      const id = randomUUID()
+      sessions.set(id, {
+        id,
+        cwd,
+        mode: DEFAULT_MODE,
+        conversationId: null,
+        stream: null,
+        turn: null,
+        turnDone: null,
+        alwaysAllowed: new Set()
+      })
+      lastModels = modelOptions(
+        await getApi()
+          .status()
+          .catch(() => null)
+      )
+      return {
+        sessionId: id,
+        modes: { currentModeId: DEFAULT_MODE, availableModes: MODES },
+        ...configPayload(DEFAULT_MODE, lastModels)
+      }
+    },
+
+    async prompt({ sessionId, prompt }, client) {
+      const s = session(sessionId)
+      if (s.turn) {
+        throw invalidParams('A prompt is already running in this session.')
+      }
+      const content = promptToMswContent(prompt)
+      if (!content.length) {
+        throw invalidParams('The prompt is empty.')
+      }
+      const controller = new AbortController()
+      s.turn = controller
+      try {
+        await ensureConversation(s)
+        await getApi().applyAccessMode(s.conversationId, s.mode) // MSW's pin loop may have reset it on disk
+        const turnDone = runTurn({
+          api: getApi(),
+          conversationId: s.conversationId,
+          stream: s.stream,
+          content,
+          alwaysAllowed: s.alwaysAllowed,
+          signal: controller.signal,
+          log,
+          sendUpdate: (update) => client.notify('session/update', { sessionId, update }),
+          requestPermission: (toolCall, options) =>
+            client.request('session/request_permission', { sessionId, toolCall, options })
+        })
+        s.turnDone = turnDone // shutdown() waits on this instead of firing its own racing interrupt
+        return await turnDone
+      } finally {
+        s.turn = null
+        s.turnDone = null
+      }
+    },
+
+    cancel({ sessionId }) {
+      sessions.get(sessionId)?.turn?.abort()
+    },
+
+    async setMode({ sessionId, modeId }) {
+      await applyMode(session(sessionId), modeId)
+      return {}
+    },
+
+    async setConfigOption({ sessionId, configId, value }) {
+      const s = session(sessionId)
+      if (configId === MODE_CONFIG_ID) {
+        await applyMode(s, value) // same path as session/set_mode: one source of truth for modes
+        return {
+          configOptions: configPayload(s.mode, lastModels ?? modelOptions(null)).configOptions
+        }
+      }
+      if (configId !== MODEL_CONFIG_ID) {
+        throw invalidParams(`Unknown config option: ${configId}`)
+      }
+      const { configOptions } = await switchModel(s, value)
+      return { configOptions }
+    },
+
+    async setModel({ sessionId, modelId }) {
+      await switchModel(session(sessionId), modelId)
+      return {}
+    },
+
+    closeSession({ sessionId }) {
+      const s = sessions.get(sessionId)
+      s?.turn?.abort()
+      s?.stream?.close()
+      sessions.delete(sessionId)
+      return {}
+    },
+
+    /**
+     * Abort every running turn and wait (bounded) for its cancel cleanup, then
+     * drop all sessions. The cleanup — reject a pending MSW confirmation
+     * (never accept) followed by an interrupt, or just an interrupt mid-run —
+     * happens inside the turn itself, so shutdown must not fire a second
+     * interrupt that races it. Waiting on the turn promise also guarantees the
+     * rejection has reached MSW before the process exits (msw-acp.mjs exits
+     * right after this resolves); without it, the conversation would stay in
+     * waiting_for_confirmation and MSW would run the pending tool on the next
+     * message there.
+     */
+    async shutdown() {
+      const stopping = [...sessions.values()].filter((s) => s.turn)
+      for (const s of stopping) {
+        s.turn.abort()
+      }
+      await Promise.race([
+        Promise.allSettled(stopping.map((s) => s.turnDone ?? Promise.resolve())),
+        new Promise((r) => setTimeout(r, SHUTDOWN_STOP_TIMEOUT_MS))
+      ])
+      for (const s of sessions.values()) {
+        s.stream?.close()
+      }
+      sessions.clear()
+    }
+  }
+}

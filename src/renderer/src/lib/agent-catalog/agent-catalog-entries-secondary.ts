@@ -153,6 +153,12 @@ export function secondaryAgentCatalogEntries(): AgentCatalogEntry[] {
       label: translate('auto.lib.agent.catalog.jcode_label', 'Jcode'),
       cmd: 'jcode',
       homepageUrl: 'https://github.com/1jehuang/jcode'
+    },
+    {
+      id: 'msw',
+      label: translate('auto.lib.agent.catalog.msw_label', 'MSW Agent'),
+      cmd: 'msw-acp',
+      homepageUrl: 'https://msoftware.net'
     }
   ]
 }
