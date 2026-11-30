@@ -12,11 +12,11 @@ permission mode is additionally exposed as a `configOptions` entry with `categor
 
 | Item          | Value                                                                                                                                                                                            |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Command name  | `msw-acp`. On Windows this is the shim `msw-acp.cmd`                                                                                                                                             |
-| Shim location | `%USERPROFILE%\.msw-orca\bin\msw-acp.cmd`, installed by `node scripts/install-shim.mjs` with absolute paths to the bridge. During development `bin\msw-acp.cmd` in this directory works in place |
+| Command name  | `msw-acp`. On Windows this is the shim `msw-acp.cmd`; on Linux an executable `sh` script named `msw-acp`                                                                                         |
+| Shim location | `%USERPROFILE%\.msw-orca\bin\msw-acp.cmd` (Windows) or `~/.msw-orca/bin/msw-acp` (Linux), installed by `node scripts/install-shim.mjs` with absolute paths to the bridge. During development `bin\msw-acp.cmd` / `bin/msw-acp` in this directory works in place. Orca finds it through `installDirectories` |
 | ACP mode      | `msw-acp acp`: JSON-RPC 2.0 over stdio, one message per line (newline-delimited JSON, ACP standard)                                                                                              |
-| Version       | `msw-acp --version` prints exactly one line, `msw-acp <semver>` (e.g. `msw-acp 0.1.0`), exit code 0, and does not start the engine                                                               |
-| Login         | `msw-acp login` opens the MSW Agent desktop app so the user can sign in. It returns 0 if a token already exists                                                                                  |
+| Version       | `msw-acp --version` prints exactly one line on **stdout**, `msw-acp <semver>` (e.g. `msw-acp 0.1.0`), exit code 0, and does not start the engine. The MSW Agent version, its path and warnings (such as "older than 2.0.63") go to **stderr** |
+| Login         | `msw-acp login` opens the MSW Agent desktop app (Windows: `MSW Agent.exe`; Linux: `/opt/MSW Agent/msw-agent`, needs a display) so the user can sign in. It returns 0 if a token already exists |
 | stdout        | In `acp` mode, stdout carries **ACP only**. Every log goes to stderr or to a file                                                                                                                |
 | Shutdown      | stdin closing (EOF) or SIGTERM makes the bridge exit. The shared MSW engine **keeps running** (step 1 already guarantees this, even under `taskkill /t /f`)                                      |
 

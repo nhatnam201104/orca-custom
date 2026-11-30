@@ -27,13 +27,13 @@ msw-engine start ─▶ engine-manager ─(no engine)─▶ engine-launcher ─�
 
 - **Sharing:** if the desktop app or an IDE extension already runs the engine, the bridge uses it and starts nothing.
 - **Readiness:** `GET /api/conversations/count` on port 28080 with the session key. `/server_info` is not used because MSW serves a fake 200 `/server_info` while starting. For an engine the bridge started, `start` also waits for the supervisor to report `phase: "running"` (gateway pinned).
-- **Launch through an intermediary:** Orca stops an ACP agent with `taskkill /pid <bridge> /t /f`. A supervisor that was a direct child of the bridge would die with it, so it is started through `engine-launcher`, which exits immediately and leaves the supervisor outside the bridge's process tree. Manual check: `test/manual/orca-taskkill-survival.ps1`.
+- **Launch through an intermediary:** Orca stops an ACP agent with `taskkill /pid <bridge> /t /f` on Windows. A supervisor that was a direct child of the bridge would die with it, so it is started through `engine-launcher`, which exits immediately and leaves the supervisor outside the bridge's process tree (on Linux `detached` also gives it its own session). Manual check: `test/manual/orca-taskkill-survival.ps1`.
 - **Start lock** (`~/.msw-agent-v2/msw-orca/start.lock`):
   - holds the owner's PID and is **handed over to the supervisor** once it starts, so another client waits instead of starting a second engine when the bridge is killed mid-start;
   - a lock whose owner is dead is reclaimed at once;
   - a half-written, unreadable lock is reclaimed after 30 s.
 - **PID reuse protection:** `supervisor.json` is trusted only while that PID is alive **and** its command line is `engine-supervisor.mjs`.
-- **Safe stop:** `stop` writes `stop.request`; the supervisor calls MSW's own `shutdown()`. `taskkill /F` is used only if the supervisor is still alive after 20 s. `runtime.json` is removed only when it belongs to the bridge.
+- **Safe stop:** `stop` writes `stop.request`; the supervisor calls MSW's own `shutdown()`. A forced kill (`taskkill /F`; SIGTERM then SIGKILL on Linux) is used only if the supervisor is still alive after 20 s. `runtime.json` is removed only when it belongs to the bridge.
 - **No OTA:** the supervisor does **not** run MSW's OTA self-update. The desktop app owns updates.
 
 ## ACP bridge
@@ -58,6 +58,8 @@ bin\msw-acp.cmd login
 bin\msw-acp.cmd acp
 ```
 
+On Linux the launchers are `bin/msw-acp` and `bin/msw-engine` (POSIX `sh`; same commands).
+
 ## Engine CLI
 
 ```bat
@@ -70,10 +72,30 @@ bin\msw-engine.cmd logs 50
 
 - **Logs:** `~/.msw-agent-v2/logs/msw-orca-supervisor.log`, plus the per-service `desktop-*.log` files.
 - **Override the MSW install location:** set `MSW_AGENT_RESOURCES`.
+- **Override the readiness wait:** set `MSW_ENGINE_READY_TIMEOUT_SEC` (seconds).
+- `status` shows `mswVersion`, `warnings` (for example an MSW Agent older than 2.0.63) and `pythonRuntime`. `msw-acp --version` prints exactly `msw-acp <semver>` on stdout and the MSW Agent version and warnings on stderr.
+
+## Linux
+
+Design target (not yet run on a Linux machine): Ubuntu 22.04/24.04 x64 with the MSW Agent `.deb` (installs to `/opt/MSW Agent/`). Written against the 2.0.50 package layout; 2.0.63 on Linux has not been inspected. Setup: `config/scripts/msw-agent/setup.sh` (from source) or `install-linux.sh` (end user); guide: `docs/msw-agent-linux-setup.md` in the repo root.
+
+| Topic                    | Linux                                                                                                                                                                                                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install discovery        | `$MSW_AGENT_RESOURCES`, then `/opt/MSW Agent/resources`, then `/usr/lib/msw-agent/resources`                                                                                                                                                                       |
+| Bundled Python           | `python-runtime/manifest.json` is optional. When present, `platform` and `pythonRelativePath` are read from it (a platform mismatch warns) and `MSW_PYTHON_RUNTIME` is set. When absent (the `.deb` ships none), `MSW_PYTHON_RUNTIME` stays unset and MSW runs Python through its bundled `uv`, **downloading Python 3.12 on the first start** |
+| PATH of the engine       | bundled `bin/` (uv, uvx), then `node/bin`                                                                                                                                                                                                                          |
+| Node.js                  | `node/bin/node` of the install (also in the launchers); else `node` >= 20.11                                                                                                                                                                                       |
+| Readiness wait           | 20 min on Linux (10 min on Windows/macOS) because of the Python download; progress is reported every 30 s                                                                                                                                                         |
+| Port owners              | `ss -H -ltnp`, falling back to `lsof -ti`                                                                                                                                                                                                                          |
+| Process identity         | `/proc/<pid>/cmdline`, falling back to `ps -p <pid> -o command=`                                                                                                                                                                                                   |
+| Stop                     | SIGTERM to the process tree (and to process groups it leads), 3 s grace, then SIGKILL for survivors. The graceful path is still MSW's own `shutdown()` through `stop.request`                                                                                       |
+| Surviving a closed chat  | the supervisor is spawned `detached` (own session) through `engine-launcher`, so signals sent to the bridge's process group do not reach it                                                                                                                         |
+| Shim                     | `~/.msw-orca/bin/msw-acp` and `msw-engine`, executable `sh` scripts with absolute paths                                                                                                                                                                            |
+| `msw-acp login`          | starts `/opt/MSW Agent/msw-agent` (or `msw-agent` from PATH); needs `DISPLAY` or `WAYLAND_DISPLAY`                                                                                                                                                                 |
 
 ## Requirements
 
-- MSW Agent desktop app installed (tested with 2.0.63).
+- MSW Agent desktop app installed (2.0.63 or newer; older only warns).
 - Signed in to MSW once in the app, so `~/.msw-agent-v2/msw-token.txt` exists.
 
 ## Install
@@ -85,11 +107,15 @@ node scripts\install-shim.mjs --force :: shim in %USERPROFILE%\.msw-orca\bin, ru
 
 `config\scripts\msw-agent\setup-bridge.cmd` does both and runs the self-check.
 
+Linux: `sh config/scripts/msw-agent/setup.sh` (or `install-linux.sh`). It runs `node scripts/setup-bridge.mjs --skip-login-check`, which installs the dependency with `npm ci`, writes the shim and self-checks.
+
 ## Tests
 
 ```bat
 "%LOCALAPPDATA%\Programs\MSW Agent\resources\node\node.exe" --test "test/*.node-test.mjs"
 ```
+
+`test/linux.node-test.mjs` covers the Linux shapes with an injected platform, so it runs on any host; its launcher tests run the real `bin/msw-acp` under `sh`.
 
 Live end-to-end test (spends a little MSW quota; `--models` spends none):
 
