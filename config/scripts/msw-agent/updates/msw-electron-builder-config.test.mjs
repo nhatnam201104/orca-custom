@@ -28,9 +28,21 @@ describe('electron-builder config identity switch', () => {
     expect(config.publish).toMatchObject({ owner: 'stablyai', repo: 'orca' })
     expect(config.win.executableName).toBe('Orca')
     expect(config.win.signtoolOptions.publisherName).toBe('SignPath Foundation')
+    expect(config.linux.executableName).toBe('orca-ide')
+    expect(config.linux.desktop.entry.StartupWMClass).toBe('orca')
+    expect(config.appImage.artifactName).toBe('orca-linux.${ext}')
+    expect(config.deb.packageName).toBe('orca-ide')
+    expect(config.deb.artifactName).toBe('orca-ide_${version}_${arch}.${ext}')
+    expect(config.deb.afterInstall).toBe('resources/linux/packaging/after-install.sh')
+    expect(config.deb.afterRemove).toBe('resources/linux/packaging/after-remove.sh')
+    expect(
+      config.linux.extraResources.some(
+        (entry) => typeof entry === 'object' && entry.to?.startsWith('msw-agent/')
+      )
+    ).toBe(false)
   })
 
-  it('gives the MSW build its own app identity, metadata and feed, and no protocol', () => {
+  it('gives the MSW build its own app identity, metadata, Linux packaging, bundled bridge and feed, and no protocol', () => {
     const config = loadConfig({ ORCA_MSW_BUILD: '1', ORCA_LOCAL_BUILD_VERSION: '1.4.28100' })
     expect(config.appId).toBe('com.stablyai.orca.msw')
     expect(config.appId).not.toBe(OFFICIAL_APP_ID)
@@ -39,16 +51,45 @@ describe('electron-builder config identity switch', () => {
     expect(config.extraMetadata).toEqual({
       version: '1.4.28100',
       name: 'orca-msw',
-      productName: 'Orca MSW'
+      productName: 'Orca MSW',
+      desktopName: 'orca-msw.desktop'
     })
     expect(config.protocols).toBeUndefined()
     expect(config.publish).toMatchObject({ owner: 'nhatnam201104', repo: 'suagent' })
     expect(config.win.signtoolOptions.publisherName).toBeUndefined()
     expect(config.win.verifyUpdateCodeSignature).toBe(false)
+    expect(config.linux.executableName).toBe('orca-msw')
+    expect(config.linux.desktop.entry.StartupWMClass).toBe('orca-msw')
+    expect(config.appImage.artifactName).toBe('orca-msw-linux.${ext}')
+    expect(config.deb.packageName).toBe('orca-msw')
+    expect(config.deb.artifactName).toBe('orca-msw_${version}_${arch}.${ext}')
+    expect(config.deb.afterInstall).toBe('resources/linux/packaging/after-install-msw.sh')
+    expect(config.deb.afterRemove).toBe('resources/linux/packaging/after-remove-msw.sh')
+    expect(config.deb.depends).toContain('libatspi2.0-0')
+    expect(config.linux.extraResources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          from: 'config/scripts/msw-agent/install-linux.sh',
+          to: 'msw-agent/install-linux.sh'
+        }),
+        expect.objectContaining({
+          from: 'config/scripts/msw-agent/bridge',
+          to: 'msw-agent/bridge'
+        }),
+        expect.objectContaining({
+          from: 'config/scripts/msw-agent/bridge/node_modules',
+          to: 'msw-agent/bridge/node_modules'
+        })
+      ])
+    )
   })
 
   it('still sets the MSW package metadata when no version override is given', () => {
     const config = loadConfig({ ORCA_MSW_BUILD: '1' })
-    expect(config.extraMetadata).toEqual({ name: 'orca-msw', productName: 'Orca MSW' })
+    expect(config.extraMetadata).toEqual({
+      name: 'orca-msw',
+      productName: 'Orca MSW',
+      desktopName: 'orca-msw.desktop'
+    })
   })
 })

@@ -144,6 +144,11 @@ const devChannelRepo = isHourlyChannel
 // ORCA_MSW_BUILD=1 builds the self-managed "Orca MSW" installer (config/msw-build-identity.cjs): its own
 // appId/productName (so it never overwrites an official Orca), its own releases repo, and no SignPath publisher.
 const msw = require('./msw-build-identity.cjs')
+const {
+  assertMswLinuxBridgeReady,
+  createMswLinuxBridgeExtraResources,
+  finalizePackagedMswLinuxBridge
+} = require('./msw-linux-bridge-resources.cjs')
 const isMswBuild = msw.isMswBuild()
 const appId = isMswBuild ? msw.MSW_APP_ID : 'com.stablyai.orca'
 const featureWallResources = {
@@ -449,6 +454,9 @@ module.exports = {
     assertMobileWebBundleBuilt(mobileWebBundleDir)
     if (context.electronPlatformName === 'linux') {
       ensureWaylandClipboard(context.arch)
+      if (isMswBuild) {
+        assertMswLinuxBridgeReady()
+      }
     }
     if (context.electronPlatformName !== 'win32') {
       ensureProviderExec(context.electronPlatformName, context.arch)
@@ -543,6 +551,9 @@ module.exports = {
       // so a cross-built slice could ship the host's pty.node and only fail at runtime.
       finalizePackagedWaylandClipboard(resourcesDir)
       finalizePackagedProviderExec(resourcesDir, 'linux')
+      if (isMswBuild) {
+        finalizePackagedMswLinuxBridge(resourcesDir)
+      }
       verifyLinuxGlibcFloor(context.appOutDir, { targetArch })
     }
     verifyPackagedMainRuntimeDeps(resourcesDir)
@@ -795,15 +806,15 @@ module.exports = {
     // shared-mime-info already maps md/markdown: advertise handler only, leaving mimeapps.list defaults intact.
     // Omit mdx because Ubuntu 24.04 maps it to application/x-genesis-32x-rom; claiming it would need a glob override.
     mimeTypes: ['text/markdown', 'text/csv', 'text/tab-separated-values'],
-    // Avoid GNOME Orca’s orca package and /usr/bin/orca names.
-    executableName: 'orca-ide',
+    // Avoid GNOME Orca’s orca package and /usr/bin/orca names; MSW builds get their own executable/desktop identity.
+    executableName: isMswBuild ? msw.MSW_LINUX_EXECUTABLE_NAME : 'orca-ide',
     // Use icns to generate hicolor sizes; some Linux docks ignore a lone 1024px PNG.
     icon: 'resources/build/icon.icns',
     desktop: {
       entry: {
-        // Why: Electron reports WM_CLASS=orca for the visible Linux window;
-        // GNOME docks need an exact match to group it with orca-ide.desktop.
-        StartupWMClass: 'orca',
+        // Why: Electron reports WM_CLASS=orca (or orca-msw for MSW builds) for the visible Linux window;
+        // GNOME docks need an exact match to group it with the .desktop entry.
+        StartupWMClass: isMswBuild ? msw.MSW_PACKAGE_NAME : 'orca',
         // Why: without GenericName/Keywords, searches like "coding" or "agent" miss Orca,
         // and the bare name collides with the GNOME screen reader.
         GenericName: 'IDE',
@@ -813,6 +824,7 @@ module.exports = {
     extraResources: [
       ...commonExtraResources,
       ...createPackagedRuntimeNodeModuleResources('linux'),
+      ...createMswLinuxBridgeExtraResources(),
       {
         from: 'native/wayland-clipboard/.build/${arch}/orca-wayland-clipboard',
         to: 'bin/orca-wayland-clipboard'
@@ -841,11 +853,15 @@ module.exports = {
     category: 'Development;IDE'
   },
   appImage: {
-    artifactName: isLinuxArm64Release ? 'orca-linux-arm64.${ext}' : 'orca-linux.${ext}'
+    artifactName: isMswBuild
+      ? msw.MSW_LINUX_APPIMAGE_ARTIFACT_NAME
+      : isLinuxArm64Release
+        ? 'orca-linux-arm64.${ext}'
+        : 'orca-linux.${ext}'
   },
   deb: {
-    packageName: 'orca-ide',
-    artifactName: 'orca-ide_${version}_${arch}.${ext}',
+    packageName: isMswBuild ? msw.MSW_LINUX_DEB_PACKAGE_NAME : 'orca-ide',
+    artifactName: isMswBuild ? msw.MSW_LINUX_DEB_ARTIFACT_NAME : 'orca-ide_${version}_${arch}.${ext}',
     // Headless Chromium still needs display service; orca serve starts packaged Xvfb when available (ensure-virtual-display.ts).
     depends: [
       ...debElectronRuntimeDependencies,
@@ -857,9 +873,13 @@ module.exports = {
       'xclip',
       'xvfb'
     ],
-    // Install CLI onto PATH for headless hosts where GUI-triggered CliInstaller can never run.
-    afterInstall: 'resources/linux/packaging/after-install.sh',
-    afterRemove: 'resources/linux/packaging/after-remove.sh',
+    // Official installs CLI onto PATH for headless hosts; MSW skips /usr/bin/* shims and installs the AppArmor profile.
+    afterInstall: isMswBuild
+      ? 'resources/linux/packaging/after-install-msw.sh'
+      : 'resources/linux/packaging/after-install.sh',
+    afterRemove: isMswBuild
+      ? 'resources/linux/packaging/after-remove-msw.sh'
+      : 'resources/linux/packaging/after-remove.sh',
     // Why: only an AppImage's files can vanish under a running daemon (see appimage-node-runtime.cjs).
     fpm: appImageNodeRuntimeFpmArgs
   },

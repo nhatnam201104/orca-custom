@@ -2,6 +2,7 @@
 import { existsSync } from 'node:fs'
 import { lstat, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
+import { BUILD_LINUX_EXECUTABLE_NAME } from '../../../shared/app-lifecycle/identity/build-identity'
 import { resolveAppImageRuntimeIdentity } from '../../updater/linux-package/appimage-runtime-identity'
 import {
   isAppImageExtractionComplete,
@@ -22,7 +23,7 @@ export const APPIMAGE_COPY_DAEMON_WAIT_MS = 8_000
 const NICE_PROGRAM_PATHS = ['/usr/bin/nice', '/bin/nice'] as const
 // electron-updater keeps a custom AppImage name unless it carries a version (AppImageUpdater.doInstall).
 const VERSIONED_NAME = /\d+\.\d+\.\d+/
-const GENERATION_EXECUTABLE_NAME = 'orca-ide'
+const GENERATION_EXECUTABLE_NAME = BUILD_LINUX_EXECUTABLE_NAME
 
 export type AppImageCopyPreExtractionOptions = {
   /** The running AppImage; defaults to this process's validated one. */

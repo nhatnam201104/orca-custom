@@ -1,0 +1,2 @@
+# Debian/RPM maintainer scripts must keep LF line endings on every checkout host.
+*.sh text eol=lf

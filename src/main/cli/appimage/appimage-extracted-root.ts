@@ -7,6 +7,7 @@ import { resolveCachedAppImagePayloadRoot } from './appimage-cache-layout'
 
 import { removeExtractedAppImagePayload } from './appimage-payload-removal'
 import { LINUX_CLI_COMMAND_NAME } from '../packaged-assets/bundled-cli-launcher-path'
+import { BUILD_LINUX_APPIMAGE_CACHE_NAMESPACE } from '../../../shared/app-lifecycle/identity/build-identity'
 import {
   APPIMAGE_SOURCE_RECORD_NAME,
   appImageCacheDigest,
@@ -26,7 +27,7 @@ import {
   resolveAppImageStableLauncherPath
 } from './appimage-stable-launcher'
 
-const CACHE_DIR_SEGMENTS = ['orca', 'appimage'] as const
+const CACHE_DIR_SEGMENTS = [BUILD_LINUX_APPIMAGE_CACHE_NAMESPACE, 'appimage'] as const
 const EXTRACT_OUTPUT_DIR = 'squashfs-root'
 const MAX_GENERATION_ATTEMPTS = 2
 const EXTRACTION_STAGING_PREFIX = '.extract-'

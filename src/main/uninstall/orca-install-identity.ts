@@ -1,5 +1,9 @@
 import { access, readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, join, posix, win32 } from 'node:path'
+import {
+  BUILD_LINUX_PACKAGE_NAME,
+  IS_MSW_BUILD
+} from '../../shared/app-lifecycle/identity/build-identity'
 import type { OrcaUninstallInstallKind } from '../../shared/uninstall/orca-uninstall-types'
 
 export type OrcaInstallIdentity = {
@@ -28,8 +32,9 @@ const ORCA_BUNDLE_ID = 'com.stablyai.orca'
 // Cask tokens from Casks/orca.rb and Casks/orca@rc.rb.
 const ORCA_CASKS = ['orca', 'orca@rc']
 const CASKROOMS = ['/opt/homebrew/Caskroom', '/usr/local/Caskroom']
-const LINUX_PACKAGE_NAME = 'orca-ide'
-const LINUX_PACKAGE_EXECUTABLE = '/opt/Orca/orca-ide'
+const LINUX_PACKAGE_NAME = BUILD_LINUX_PACKAGE_NAME
+const OFFICIAL_LINUX_PACKAGE_EXECUTABLE = '/opt/Orca/orca-ide'
+const MSW_LINUX_PACKAGE_EXECUTABLE = '/opt/Orca MSW/orca-msw'
 
 function pathExists(path: string): Promise<boolean> {
   return access(path).then(
@@ -104,8 +109,20 @@ async function homebrewCask(input: Required<OrcaInstallIdentityInput>): Promise<
   return null
 }
 
-async function hasLinuxPackage(input: Required<OrcaInstallIdentityInput>): Promise<string | null> {
-  return (await input.exists(LINUX_PACKAGE_EXECUTABLE)) ? 'Orca (system package)' : null
+async function hasLinuxPackage(
+  input: Required<OrcaInstallIdentityInput>,
+  excludeOwnPackage = false
+): Promise<string | null> {
+  if (!excludeOwnPackage && IS_MSW_BUILD && (await input.exists(MSW_LINUX_PACKAGE_EXECUTABLE))) {
+    return 'Orca MSW (system package)'
+  }
+  if (
+    (!excludeOwnPackage || IS_MSW_BUILD) &&
+    (await input.exists(OFFICIAL_LINUX_PACKAGE_EXECUTABLE))
+  ) {
+    return 'Orca (system package)'
+  }
+  return null
 }
 
 export async function resolveOrcaInstallIdentity(
@@ -160,7 +177,7 @@ export async function resolveOrcaInstallIdentity(
         installKind: 'linux-package',
         appPath: dirname(input.exePath),
         removeAppCommand: `sudo ${manager} remove ${LINUX_PACKAGE_NAME}`,
-        otherOrcaBuildName: null
+        otherOrcaBuildName: IS_MSW_BUILD ? await hasLinuxPackage(input, true) : null
       }
     }
     return {

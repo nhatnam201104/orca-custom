@@ -9,9 +9,15 @@
 
 const MSW_APP_ID = 'com.stablyai.orca.msw'
 const MSW_PRODUCT_NAME = 'Orca MSW'
-// Package metadata name: Electron derives app.getName() (and so %APPDATA% userData) from productName, and
-// electron-builder derives updaterCacheDirName (%LOCALAPPDATA%\orca-msw-updater) from this name.
+// Package metadata name: Electron derives app.getName() (and so %APPDATA% / ~/.config userData) from productName,
+// electron-builder derives updaterCacheDirName (orca-msw-updater) from this name, and Linux uses it for the
+// executable, .desktop entry, deb package name and AppArmor profile.
 const MSW_PACKAGE_NAME = 'orca-msw'
+const MSW_LINUX_EXECUTABLE_NAME = MSW_PACKAGE_NAME
+const MSW_DESKTOP_NAME = `${MSW_LINUX_EXECUTABLE_NAME}.desktop`
+const MSW_LINUX_DEB_PACKAGE_NAME = MSW_PACKAGE_NAME
+const MSW_LINUX_APPIMAGE_ARTIFACT_NAME = 'orca-msw-linux.${ext}'
+const MSW_LINUX_DEB_ARTIFACT_NAME = 'orca-msw_${version}_${arch}.${ext}'
 // Public, releases-only repo (no source). ORCA_MSW_UPDATE_REPO overrides it for another fork.
 const MSW_DEFAULT_UPDATE_REPO = 'nhatnam201104/suagent'
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
@@ -34,7 +40,9 @@ function mswUpdateRepo(env = process.env) {
 
 /** package.json fields the MSW build overrides, or null for any other build. */
 function mswPackageMetadata(env = process.env) {
-  return isMswBuild(env) ? { name: MSW_PACKAGE_NAME, productName: MSW_PRODUCT_NAME } : null
+  return isMswBuild(env)
+    ? { name: MSW_PACKAGE_NAME, productName: MSW_PRODUCT_NAME, desktopName: MSW_DESKTOP_NAME }
+    : null
 }
 
 /** electron-builder `publish` for the MSW build: public GitHub Releases, read without a token. */
@@ -51,6 +59,11 @@ module.exports = {
   MSW_APP_ID,
   MSW_PRODUCT_NAME,
   MSW_PACKAGE_NAME,
+  MSW_LINUX_EXECUTABLE_NAME,
+  MSW_DESKTOP_NAME,
+  MSW_LINUX_DEB_PACKAGE_NAME,
+  MSW_LINUX_APPIMAGE_ARTIFACT_NAME,
+  MSW_LINUX_DEB_ARTIFACT_NAME,
   MSW_DEFAULT_UPDATE_REPO,
   isMswBuild,
   mswUpdateRepo,

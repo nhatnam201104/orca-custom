@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { IS_MSW_BUILD } from '../../../shared/app-lifecycle/identity/build-identity'
 import { resolveAppImageRuntimeIdentity } from '../../updater/linux-package/appimage-runtime-identity'
 import { prepareAppImageCopyForServe } from '../../cli/appimage/appimage-serve-preparation'
 import { CliInstaller } from '../../cli/cli-installer'
@@ -40,7 +41,8 @@ export async function registerCliForHeadlessServe(): Promise<void> {
     )
   }
   // Linux installs orca-ide; Claude Team invokes bare orca, requiring a best-effort user-local dispatcher.
-  if (process.platform === 'linux' && app.isPackaged && process.resourcesPath) {
+  // The MSW build registers no PATH CLI shim so it never claims or shadows the official `orca` command.
+  if (!IS_MSW_BUILD && process.platform === 'linux' && app.isPackaged && process.resourcesPath) {
     try {
       const dispatcher = await installLinuxBareOrcaDispatcher({
         resourcesPath: process.resourcesPath,

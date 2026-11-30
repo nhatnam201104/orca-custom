@@ -32,8 +32,16 @@ describe('msw-build-identity', () => {
     )
   })
 
-  it('has an app id and product name distinct from the official Orca', () => {
+  it('has an app id, product name and Linux packaging identity distinct from the official Orca', () => {
     expect(msw.MSW_APP_ID).not.toBe('com.stablyai.orca')
     expect(msw.MSW_PRODUCT_NAME).not.toBe('Orca')
+    expect(msw.MSW_LINUX_EXECUTABLE_NAME).toBe('orca-msw')
+    expect(msw.MSW_LINUX_DEB_PACKAGE_NAME).toBe('orca-msw')
+    expect(msw.MSW_DESKTOP_NAME).toBe('orca-msw.desktop')
+    expect(msw.mswPackageMetadata({ ORCA_MSW_BUILD: '1' })).toEqual({
+      name: 'orca-msw',
+      productName: 'Orca MSW',
+      desktopName: 'orca-msw.desktop'
+    })
   })
 })
