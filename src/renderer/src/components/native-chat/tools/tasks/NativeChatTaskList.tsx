@@ -1,4 +1,5 @@
 import { Circle, CircleCheck, CircleDot, ChevronRight, ListChecks } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/class-names'
 import { translate } from '@/i18n/i18n'
@@ -44,7 +45,15 @@ function changeLabel(change: NativeChatTaskChange, t: Translate = translate): st
   }
 }
 
-function TaskRow({ task, label }: { task: NativeChatTask; label?: string }): React.JSX.Element {
+function TaskRow({
+  task,
+  label,
+  stepNumber
+}: {
+  task: NativeChatTask
+  label?: string
+  stepNumber?: number
+}): React.JSX.Element {
   const t = useTranslate()
   const Icon =
     task.status === 'completed' ? CircleCheck : task.status === 'in_progress' ? CircleDot : Circle
@@ -57,6 +66,9 @@ function TaskRow({ task, label }: { task: NativeChatTask; label?: string }): Rea
     >
       <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
       <span className="sr-only">{statusLabel(task, t)}: </span>
+      {stepNumber !== undefined ? (
+        <span className="shrink-0 tabular-nums">{stepNumber}.</span>
+      ) : null}
       <span
         className={cn(
           'min-w-0 whitespace-pre-wrap break-words',
@@ -69,14 +81,30 @@ function TaskRow({ task, label }: { task: NativeChatTask; label?: string }): Rea
   )
 }
 
-function Checklist({ list }: { list: TaskList }): React.JSX.Element {
+/** Content plus occurrence is the only identity the providers give these entries. */
+function numberedTasks(tasks: readonly NativeChatTask[]): [NativeChatTask, string, number][] {
+  const seen = new Map<string, number>()
+  return tasks.map((task, idx) => {
+    const occurrence = seen.get(task.content) ?? 0
+    seen.set(task.content, occurrence + 1)
+    return [task, `${task.content}:${occurrence}`, idx + 1]
+  })
+}
+
+function Checklist({
+  list,
+  numbered = false
+}: {
+  list: TaskList
+  numbered?: boolean
+}): React.JSX.Element {
   const t = useTranslate()
   return list.tasks.length === 0 ? (
     <p className="text-xs">{t('components.native-chat.taskList.empty', 'No tasks')}</p>
   ) : (
     <ul aria-label={t('components.native-chat.taskList.title', 'Tasks')} className="space-y-1 py-1">
-      {list.tasks.map((task, index) => (
-        <TaskRow key={`${task.content}:${index}`} task={task} />
+      {numberedTasks(list.tasks).map(([task, rowKey, stepNumber]) => (
+        <TaskRow key={rowKey} task={task} stepNumber={numbered ? stepNumber : undefined} />
       ))}
     </ul>
   )
@@ -106,24 +134,40 @@ export function NativeChatTaskList({
   const fullList = useNativeChatDisclosure(disclosureKey, false)
   const completed = nativeChatCompletedTaskCount(list)
   if (presentation === 'composer') {
+    const activeIndex = list.tasks.findIndex((task) => task.status === 'in_progress')
+    const activeTask = activeIndex !== -1 ? list.tasks[activeIndex] : undefined
+    const titleLabel = t('components.native-chat.taskList.title', 'Tasks')
+    const progressLabel = taskProgressLabel(completed, list.tasks.length, t)
     return (
       <Collapsible className="rounded-md border border-border bg-muted/30">
         <CollapsibleTrigger className="group flex w-full items-center gap-1.5 rounded-md px-3 py-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <ListChecks aria-hidden className="size-4 shrink-0" />
-          <span className="flex-1 font-medium">
-            {t('components.native-chat.taskList.title', 'Tasks')}
-          </span>
-          <span
-            className="tabular-nums"
-            aria-label={taskProgressLabel(completed, list.tasks.length, t)}
-          >
+          {activeTask ? (
+            <>
+              <Badge variant="referenceLabel" className="group-data-[state=open]:hidden">
+                #{activeIndex + 1}
+              </Badge>
+              <span className="min-w-0 flex-1 truncate font-medium text-foreground group-data-[state=open]:hidden">
+                {nativeChatTaskLabel(activeTask)}
+              </span>
+              <span className="hidden flex-1 font-medium group-data-[state=open]:inline">
+                {titleLabel}
+              </span>
+            </>
+          ) : (
+            <span className="flex-1 font-medium">{titleLabel}</span>
+          )}
+          <span className="shrink-0 tabular-nums" aria-label={progressLabel}>
             {completed}/{list.tasks.length}
           </span>
-          <ChevronRight aria-hidden className="size-3.5 group-data-[state=open]:rotate-90" />
+          <ChevronRight
+            aria-hidden
+            className="size-3.5 shrink-0 group-data-[state=open]:rotate-90"
+          />
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="max-h-40 overflow-y-auto px-3 pb-2 text-xs text-muted-foreground scrollbar-sleek">
-            <Checklist list={list} />
+            <Checklist list={list} numbered />
             {list.explanation ? (
               <p className="whitespace-pre-wrap break-words text-xs text-muted-foreground">
                 {list.explanation}
