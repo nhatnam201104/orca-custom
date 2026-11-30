@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { tmpdir } from 'node:os'
+import { resolve } from 'node:path'
 import {
   closeOpenToolCalls,
   createMapperState,
@@ -9,6 +11,9 @@ import {
 import { REJECT_REASON, runTurn } from '../src/acp/turn-runner.mjs'
 import { createBridge } from '../src/acp/bridge.mjs'
 import { EventStream } from '../src/acp/event-stream.mjs'
+
+// An absolute working directory on any host (the bridge rejects relative cwd values).
+const PROJ_DIR = resolve(tmpdir(), 'proj')
 
 // ── fixtures (shapes captured from a real MSW 2.0.63 conversation) ───────────
 
@@ -578,7 +583,7 @@ function bridgeWith({ loggedIn = true, engineError, streamFactory, apiExtra = {}
 
 test('session/new needs a sign-in and an absolute cwd', async () => {
   await assert.rejects(
-    bridgeWith({ loggedIn: false }).bridge.newSession({ cwd: 'C:\\proj' }),
+    bridgeWith({ loggedIn: false }).bridge.newSession({ cwd: PROJ_DIR }),
     (e) => e.code === -32000
   )
   await assert.rejects(
@@ -589,14 +594,14 @@ test('session/new needs a sign-in and an absolute cwd', async () => {
 
 test('session/new reports engine start failures with a readable message', async () => {
   await assert.rejects(
-    bridgeWith({ engineError: 'port busy' }).bridge.newSession({ cwd: 'C:\\proj' }),
+    bridgeWith({ engineError: 'port busy' }).bridge.newSession({ cwd: PROJ_DIR }),
     (e) => e.code === -32603 && /port busy/.test(e.message)
   )
 })
 
 test('session/new offers modes and the available models without creating an MSW conversation', async () => {
   const { bridge, created } = bridgeWith()
-  const res = await bridge.newSession({ cwd: 'C:\\proj' })
+  const res = await bridge.newSession({ cwd: PROJ_DIR })
   assert.deepEqual(
     res.modes.availableModes.map((m) => m.id),
     ['ask', 'auto', 'full']
@@ -621,7 +626,7 @@ test('initialize advertises session delete and close', () => {
 
 test('session/new also exposes the permission mode as a config option', async () => {
   const { bridge } = bridgeWith()
-  const res = await bridge.newSession({ cwd: 'C:\\proj' })
+  const res = await bridge.newSession({ cwd: PROJ_DIR })
   const mode = res.configOptions.find((o) => o.id === 'mode')
   assert.equal(mode.category, 'mode')
   assert.equal(mode.type, 'select')
@@ -646,7 +651,7 @@ test('set_config_option with configId mode applies the access mode like set_mode
   const { bridge } = bridgeWith({
     apiExtra: { applyAccessMode: async (id, mode) => applied.push([id, mode]) }
   })
-  const { sessionId } = await bridge.newSession({ cwd: 'C:\\proj' })
+  const { sessionId } = await bridge.newSession({ cwd: PROJ_DIR })
   bridge.sessions.get(sessionId).conversationId = 'conv-9' // simulate an existing conversation
   const res = await bridge.setConfigOption({ sessionId, configId: 'mode', value: 'full' })
   assert.deepEqual(applied, [['conv-9', 'full']])
@@ -665,7 +670,7 @@ test('set_config_option with configId mode applies the access mode like set_mode
 
 test('set_mode validates the mode and close drops the session', async () => {
   const { bridge } = bridgeWith()
-  const { sessionId } = await bridge.newSession({ cwd: 'C:\\proj' })
+  const { sessionId } = await bridge.newSession({ cwd: PROJ_DIR })
   await bridge.setMode({ sessionId, modeId: 'full' })
   assert.equal(bridge.sessions.get(sessionId).mode, 'full')
   await assert.rejects(bridge.setMode({ sessionId, modeId: 'yolo' }), (e) => e.code === -32602)
@@ -684,7 +689,7 @@ test('a failed event-stream connection keeps the conversation, so a retry does n
       close() {}
     })
   })
-  const { sessionId } = await bridge.newSession({ cwd: 'C:\\proj' })
+  const { sessionId } = await bridge.newSession({ cwd: PROJ_DIR })
   const client = { notify: async () => {}, request: async () => ({}) }
   await assert.rejects(
     bridge.prompt({ sessionId, prompt: [{ type: 'text', text: 'hi' }] }, client),
@@ -734,7 +739,7 @@ test('shutdown while a confirmation is pending sends the rejection before it res
       }
     }
   })
-  const { sessionId } = await bridge.newSession({ cwd: 'C:\\proj' })
+  const { sessionId } = await bridge.newSession({ cwd: PROJ_DIR })
   const promptDone = bridge.prompt(
     { sessionId, prompt: [{ type: 'text', text: 'hi' }] },
     neverAnsweringClient
@@ -769,7 +774,7 @@ test('shutdown mid-run interrupts MSW without rejecting anything', async () => {
       }
     }
   })
-  const { sessionId } = await bridge.newSession({ cwd: 'C:\\proj' })
+  const { sessionId } = await bridge.newSession({ cwd: PROJ_DIR })
   const promptDone = bridge.prompt(
     { sessionId, prompt: [{ type: 'text', text: 'hi' }] },
     neverAnsweringClient
