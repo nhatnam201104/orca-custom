@@ -1,13 +1,16 @@
 name: MSW Build and Publish
 
-# Builds the unsigned "Orca MSW" Windows installer. Mirrors dev-channel-win-build.yml (same pnpm, Node, cache,
-# install and build steps) minus everything that needs upstream secrets: no SignPath, no telemetry or
-# diagnostics tokens, no upstream release. With zero secrets it uploads the installer as a workflow artifact.
+# Builds the unsigned "Orca MSW" Windows installer and Linux x64 AppImage + .deb. Mirrors upstream's
+# dev-channel-win-build.yml and release-cut.yml Linux leg (same pnpm, Node, cache, Ubuntu 20.04 glibc-floor
+# native helpers, install and build steps) minus everything that needs upstream secrets: no SignPath, no
+# telemetry or diagnostics tokens, no upstream release. With zero secrets it uploads both platform artifacts.
 #
 # Publishing: on main, when the RELEASES_TOKEN secret exists (a fine-grained PAT with Contents read/write on the
-# public releases-only repo only), the installer, latest.yml and the blockmap go to a GitHub Release there,
-# which is the feed the installed app's updater reads. The version comes from msw-version.mjs (see
-# docs/msw-agent-windows-setup.md). The default GITHUB_TOKEN is used for everything else.
+# public releases-only repo only), Windows creates or updates the GitHub Release tagged v<version>, and once
+# both builds finish publish-linux attaches the AppImage, .deb and latest-linux.yml to that same release with
+# `gh release upload --clobber`. Because publish-linux waits for build-win, release creation is race-free,
+# reruns are idempotent, and a failed Linux leg never deletes or corrupts the Windows assets.
+# The version comes from msw-version.mjs once in the `version` job (see docs/msw-agent-windows-setup.md).
 
 on:
   workflow_dispatch:
@@ -38,15 +41,14 @@ env:
   RELEASES_REPO: ${{ vars.MSW_RELEASES_REPO || 'nhatnam201104/suagent' }}
 
 jobs:
-  build-win:
-    runs-on: windows-2022
-    timeout-minutes: 90
-    env:
-      ORCA_MSW_BUILD: '1'
-      ORCA_MSW_UPDATE_REPO: ${{ vars.MSW_RELEASES_REPO || 'nhatnam201104/suagent' }}
-      ORCA_BACKGROUND_LAUNCH: '1'
-      NODE_OPTIONS: --max-old-space-size=4096
-      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+  # Compute the MSW version and commit SHA once so Windows and Linux always package the exact same version.
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      base: ${{ steps.resolve.outputs.base }}
+      commit: ${{ steps.resolve.outputs.commit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -57,7 +59,7 @@ jobs:
       # The version is derived from the upstream release this branch is based on plus the releases already
       # published, so a rebuild of the same upstream release still gets a higher, update-eligible version.
       - name: Resolve the MSW version
-        id: version
+        id: resolve
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,10 +68,30 @@ jobs:
           base="$(tr -d '[:space:]' < config/scripts/msw-agent/updates/upstream-base-tag.txt)"
           existing="$(gh release list --repo "$RELEASES_REPO" --limit 200 --json tagName --jq '.[].tagName' 2>/dev/null || true)"
           version="$(node config/scripts/msw-agent/updates/msw-version.mjs next --upstream "$base" --existing "$(echo "$existing" | tr '\n' ',')")"
-          echo "Upstream base $base -> Orca MSW $version"
+          commit="$(git rev-parse HEAD)"
+          echo "Upstream base $base -> Orca MSW $version (commit $commit)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "ORCA_LOCAL_BUILD_VERSION=$version" >> "$GITHUB_ENV"
-          echo "ORCA_BUILD_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  build-win:
+    needs: version
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      ORCA_MSW_BUILD: '1'
+      ORCA_MSW_UPDATE_REPO: ${{ vars.MSW_RELEASES_REPO || 'nhatnam201104/suagent' }}
+      ORCA_BACKGROUND_LAUNCH: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+      ORCA_LOCAL_BUILD_VERSION: ${{ needs.version.outputs.version }}
+      ORCA_BUILD_COMMIT: ${{ needs.version.outputs.commit }}
+      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
 
       # pnpm must be on PATH before setup-node so setup-node can locate the store.
       - name: Setup pnpm
@@ -136,7 +158,7 @@ jobs:
       - name: Validate the installer and update manifest
         shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           for required in orca-windows-setup.exe orca-windows-setup.exe.blockmap latest.yml; do
@@ -165,18 +187,268 @@ jobs:
           compression-level: 0
 
       # Publishing needs the secret and main: other branches and zero-secret forks stop at the artifact.
-      - name: Publish the release
+      # Idempotent on rerun: if v<version> already exists, overwrite only the Windows assets with --clobber.
+      - name: Publish the Windows release assets
         if: env.HAS_RELEASES_TOKEN == 'true' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
+          BASE: ${{ needs.version.outputs.base }}
         run: |
           set -euo pipefail
-          base="$(tr -d '[:space:]' < config/scripts/msw-agent/updates/upstream-base-tag.txt)"
-          gh release create "v$VERSION" \
-            dist/orca-windows-setup.exe dist/orca-windows-setup.exe.blockmap dist/latest.yml \
-            --repo "$RELEASES_REPO" \
-            --title "Orca MSW $VERSION" \
-            --notes "Orca MSW $VERSION, built from upstream Orca $base plus the MSW Agent changes. Unsigned installer." \
-            --latest
+          if gh release view "v$VERSION" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" \
+              dist/orca-windows-setup.exe dist/orca-windows-setup.exe.blockmap dist/latest.yml \
+              --repo "$RELEASES_REPO" \
+              --clobber
+          else
+            gh release create "v$VERSION" \
+              dist/orca-windows-setup.exe dist/orca-windows-setup.exe.blockmap dist/latest.yml \
+              --repo "$RELEASES_REPO" \
+              --title "Orca MSW $VERSION" \
+              --notes "Orca MSW $VERSION, built from upstream Orca $BASE plus the MSW Agent changes. Unsigned Windows installer and Linux x64 AppImage/.deb." \
+              --latest
+          fi
+
+  # Why ubuntu-24.04 (not ubuntu-latest): matches upstream release-cut.yml so GCC does not default to x86-64-v3,
+  # while prepare-wayland-clipboard compiles the native Linux helpers in Ubuntu 20.04 for the glibc 2.31 floor.
+  build-linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ORCA_MSW_BUILD: '1'
+      ORCA_MSW_UPDATE_REPO: ${{ vars.MSW_RELEASES_REPO || 'nhatnam201104/suagent' }}
+      ORCA_BACKGROUND_LAUNCH: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+      ORCA_LOCAL_BUILD_VERSION: ${{ needs.version.outputs.version }}
+      ORCA_BUILD_COMMIT: ${{ needs.version.outputs.commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+
+      # AT-SPI bindings for verify:computer-native during pnpm build:release (mirrors release-cut.yml).
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-atspi-2.0 at-spi2-core xclip xdotool
+
+      # pnpm must be on PATH before setup-node so setup-node can locate the store.
+      - name: Setup pnpm
+        uses: pnpm/setup@v2
+        with:
+          install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          check-latest: true
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            mobile/pnpm-lock.yaml
+
+      # Override non-executable pnpm node-gyp on Linux (mirrors release-cut.yml).
+      - name: Use external node-gyp to avoid pnpm's bundled copy
+        shell: bash
+        run: |
+          npm install -g node-gyp@11.5.0
+          echo "npm_config_node_gyp=$(npm root -g)/node-gyp/bin/node-gyp.js" >> "$GITHUB_ENV"
+
+      - name: Resolve electron-builder download versions
+        id: eb-versions
+        shell: bash
+        run: node -p "const d = require('./package.json').devDependencies; 'versions=electron' + d.electron + '-builder' + d['electron-builder']" >> "$GITHUB_OUTPUT"
+
+      - name: Cache electron-builder downloads
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: electron-builder-linux-x64-${{ steps.eb-versions.outputs.versions }}
+          restore-keys: |
+            electron-builder-linux-x64-
+
+      - name: Prune stale Electron downloads
+        shell: bash
+        run: node config/scripts/electron-installation/prune-electron-download-cache.mjs
+
+      - name: Install dependencies
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 15
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: pnpm install --frozen-lockfile
+
+      - uses: ./.github/actions/install-mobile-dependencies
+
+      # Builds/validates Ubuntu 20.04 glibc 2.31 native helpers (wayland-clipboard, provider-exec, journal-file-lock).
+      - uses: ./.github/actions/prepare-wayland-clipboard
+        with:
+          save-cache: 'true'
+
+      # Ship the standalone bridge production dependency inside the Linux package so end users need no repo clone.
+      - name: Install and test MSW bridge dependencies
+        shell: bash
+        working-directory: config/scripts/msw-agent/bridge
+        run: |
+          set -euo pipefail
+          npm ci --omit=dev --no-audit --no-fund
+          npm test
+
+      - name: Build app
+        shell: bash
+        run: pnpm build:release
+
+      # AppImage runs before deb so the shared linux-unpacked tree carries package-type=AppImage for AppImage,
+      # then FpmTarget rewrites package-type=deb, adds apparmor-profile and strips resources/node-runtime for deb.
+      - name: Package the Linux AppImage and .deb
+        shell: bash
+        run: |
+          set -euo pipefail
+          node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+          pnpm exec electron-builder --config config/electron-builder.config.cjs --linux AppImage deb --x64 --publish never
+
+      - name: Validate the Linux packages and update manifest
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          appimage="dist/orca-msw-linux.AppImage"
+          deb="dist/orca-msw_${VERSION}_amd64.deb"
+          manifest="dist/latest-linux.yml"
+          for required in "$appimage" "$deb" "$manifest"; do
+            if [[ ! -s "$required" ]]; then
+              echo "::error::Missing or empty $required"
+              exit 1
+            fi
+          done
+          if ! grep -qx "version: $VERSION" "$manifest"; then
+            echo "::error::$manifest does not carry version $VERSION"
+            cat "$manifest"
+            exit 1
+          fi
+          if ! grep -q "orca-msw-linux.AppImage" "$manifest"; then
+            echo "::error::$manifest does not reference orca-msw-linux.AppImage"
+            cat "$manifest"
+            exit 1
+          fi
+
+          # Verify .deb metadata, isolation, AppArmor profile, and bundled bridge + exec bits.
+          deb_pkg="$(dpkg-deb -f "$deb" Package)"
+          deb_ver="$(dpkg-deb -f "$deb" Version)"
+          deb_arch="$(dpkg-deb -f "$deb" Architecture)"
+          [[ "$deb_pkg" == "orca-msw" ]] || { echo "::error::Unexpected deb Package: $deb_pkg"; exit 1; }
+          [[ "$deb_ver" == "$VERSION" ]] || { echo "::error::Unexpected deb Version: $deb_ver"; exit 1; }
+          [[ "$deb_arch" == "amd64" ]] || { echo "::error::Unexpected deb Architecture: $deb_arch"; exit 1; }
+
+          deb_list="$(dpkg-deb -c "$deb")"
+          if printf '%s\n' "$deb_list" | grep -E ' \./usr/bin/orca($|-)' >/dev/null; then
+            echo "::error::.deb must not ship any /usr/bin/orca* command"
+            exit 1
+          fi
+          if printf '%s\n' "$deb_list" | grep '/resources/node-runtime' >/dev/null; then
+            echo "::error::.deb must not ship the AppImage node-runtime"
+            exit 1
+          fi
+          deb_marker="$(dpkg-deb --fsys-tarfile "$deb" | tar -xOf - './opt/Orca MSW/resources/package-type')"
+          [[ "$deb_marker" == "deb" ]] || { echo "::error::Expected deb marker, got: $deb_marker"; exit 1; }
+
+          desktop_entry="$(dpkg-deb --fsys-tarfile "$deb" | tar -xOf - './usr/share/applications/orca-msw.desktop')"
+          if printf '%s\n' "$desktop_entry" | grep -q 'x-scheme-handler/orca'; then
+            echo "::error::orca-msw.desktop must not register orca://"
+            exit 1
+          fi
+          apparmor_profile="$(dpkg-deb --fsys-tarfile "$deb" | tar -xOf - './opt/Orca MSW/resources/apparmor-profile')"
+          printf '%s\n' "$apparmor_profile" | grep -q '"/opt/Orca MSW/orca-msw"'
+
+          for exec_rel in \
+            './opt/Orca MSW/resources/msw-agent/install-linux.sh' \
+            './opt/Orca MSW/resources/msw-agent/bridge/bin/msw-acp' \
+            './opt/Orca MSW/resources/msw-agent/bridge/bin/msw-engine' \
+            './opt/Orca MSW/resources/msw-agent/bridge/bin/msw-node.sh'; do
+            if ! printf '%s\n' "$deb_list" | grep -F " $exec_rel" | grep -q '^-[rwx-]\{2\}x'; then
+              echo "::error::Missing or non-executable in .deb: $exec_rel"
+              exit 1
+            fi
+          done
+          printf '%s\n' "$deb_list" | grep -Fq ' ./opt/Orca MSW/resources/msw-agent/bridge/node_modules/@agentclientprotocol/sdk/package.json'
+
+          # Verify AppImage extraction, package-type, bundled Node, desktop file, and bundled bridge + exec bits.
+          appimage_root="$(mktemp -d)"
+          (
+            cd "$appimage_root"
+            "$GITHUB_WORKSPACE/$appimage" --appimage-extract 'resources/package-type' >/dev/null
+            "$GITHUB_WORKSPACE/$appimage" --appimage-extract 'resources/node-runtime/bin/node' >/dev/null
+            "$GITHUB_WORKSPACE/$appimage" --appimage-extract 'resources/msw-agent' >/dev/null
+            "$GITHUB_WORKSPACE/$appimage" --appimage-extract 'orca-msw.desktop' >/dev/null
+          )
+          [[ "$(cat "$appimage_root/squashfs-root/resources/package-type")" == "AppImage" ]]
+          test -x "$appimage_root/squashfs-root/resources/node-runtime/bin/node"
+          "$appimage_root/squashfs-root/resources/node-runtime/bin/node" --version
+          for exec_rel in \
+            'resources/msw-agent/install-linux.sh' \
+            'resources/msw-agent/bridge/bin/msw-acp' \
+            'resources/msw-agent/bridge/bin/msw-engine' \
+            'resources/msw-agent/bridge/bin/msw-node.sh'; do
+            test -x "$appimage_root/squashfs-root/$exec_rel"
+          done
+          test -s "$appimage_root/squashfs-root/resources/msw-agent/bridge/node_modules/@agentclientprotocol/sdk/package.json"
+          if grep -q 'x-scheme-handler/orca' "$appimage_root/squashfs-root/orca-msw.desktop"; then
+            echo "::error::AppImage orca-msw.desktop must not register orca://"
+            exit 1
+          fi
+          rm -rf "$appimage_root"
+
+          ls -lh "$appimage" "$deb" "$manifest"
+
+      - name: Upload the Linux packages artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: orca-msw-linux-installer
+          path: |
+            dist/orca-msw-linux.AppImage
+            dist/orca-msw_${{ needs.version.outputs.version }}_amd64.deb
+            dist/latest-linux.yml
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  # Runs after both build-win and build-linux succeed on main, so v<version> already exists with the Windows
+  # assets and there is no race on release creation. Rerun-safe via `gh release upload --clobber`.
+  publish-linux:
+    needs: [version, build-win, build-linux]
+    if: needs.build-win.result == 'success' && needs.build-linux.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+    steps:
+      - name: Download the Linux packages artifact
+        if: env.HAS_RELEASES_TOKEN == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: orca-msw-linux-installer
+          path: dist
+
+      - name: Attach Linux assets to the release
+        if: env.HAS_RELEASES_TOKEN == 'true'
+        uses: nick-fields/retry@v4
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 15
+          command: gh release upload "v$VERSION" dist/orca-msw-linux.AppImage "dist/orca-msw_${VERSION}_amd64.deb" dist/latest-linux.yml --repo "$RELEASES_REPO" --clobber
