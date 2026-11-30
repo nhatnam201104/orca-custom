@@ -627,3 +627,49 @@ test('launcher works through a symlink (~/.local/bin/msw-acp -> bin/msw-acp)', {
   })
   assert.match(result.stdout, /^BUNDLED .*src[\\/]msw-acp\.mjs --version/)
 })
+
+// ── scripts/check-install.mjs (used by install-linux.sh) ─────────────────────
+
+function fakeResources({ withEnginePorts = true, version = '2.0.50' } = {}) {
+  const resources = join(mkdtempSync(join(tmpdir(), 'msw check ')), 'resources')
+  mkdirSync(join(resources, 'app', 'scripts'), { recursive: true })
+  mkdirSync(join(resources, 'app', 'lib'), { recursive: true })
+  writeFileSync(join(resources, 'app', 'scripts', 'dev-with-automation.mjs'), '')
+  writeFileSync(join(resources, 'app', 'scripts', 'msw-gateway.mjs'), '')
+  if (withEnginePorts) {
+    writeFileSync(join(resources, 'app', 'lib', 'engine-ports.mjs'), '')
+  }
+  writeFileSync(join(resources, 'app', 'package.json'), JSON.stringify({ version }))
+  return resources
+}
+
+function runCheckInstall(resources) {
+  const result = spawnSync(process.execPath, [join(bridgeDir, 'scripts', 'check-install.mjs')], {
+    encoding: 'utf8',
+    env: { ...process.env, MSW_AGENT_RESOURCES: resources }
+  })
+  return { code: result.status, out: result.stdout, err: result.stderr }
+}
+
+test('check-install reports key=value facts and a python-less install as uv-download', () => {
+  const resources = fakeResources()
+  const { code, out, err } = runCheckInstall(resources)
+  assert.equal(code, 0, err)
+  const facts = Object.fromEntries(out.trim().split(/\r?\n/).map((line) => line.split(/=(.*)/s).slice(0, 2)))
+  assert.equal(facts.version, '2.0.50')
+  assert.equal(facts.resources, resources)
+  assert.equal(facts.python, 'uv-download')
+  assert.match(err, /warning: MSW Agent 2\.0\.50 is older than 2\.0\.63/)
+})
+
+test('check-install lists the paths tried and the required files when the install is unusable', () => {
+  const { code, out, err } = runCheckInstall(fakeResources({ withEnginePorts: false }))
+  assert.equal(code, 1)
+  assert.equal(out, '')
+  assert.match(err, /incomplete or incompatible/)
+  assert.match(err, /Paths tried/)
+  for (const file of ['app/scripts/dev-with-automation.mjs', 'app/scripts/msw-gateway.mjs', 'app/lib/engine-ports.mjs']) {
+    assert.ok(err.includes(file), file)
+  }
+  assert.ok(!err.includes('python-runtime'), 'python-runtime is optional')
+})

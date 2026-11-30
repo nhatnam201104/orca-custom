@@ -4,9 +4,10 @@
  * it runs on MSW's bundled Node.js (Linux without one: a Node.js >= 20.11 on PATH)
  * and installs the one pure-JS dependency with MSW's bundled npm (else npm on PATH).
  *
- *   node scripts/setup-bridge.mjs [--tests]
+ *   node scripts/setup-bridge.mjs [--tests] [--skip-login-check]
  *
- * 1. checks that MSW Agent is installed and signed in (token existence only);
+ * 1. checks that MSW Agent is installed and signed in (token existence only;
+ *    --skip-login-check turns "not signed in" into a warning);
  * 2. installs the bridge dependency with `npm ci` (skipped when already exact);
  * 3. installs the msw-acp shim into ~/.msw-orca/bin (%USERPROFILE%\.msw-orca\bin on Windows),
  *    pointing at this clone (replacing a shim that points elsewhere; the old one is kept as .bak);
@@ -21,6 +22,8 @@ import { shimDir, shimsFor } from '../src/shim.mjs'
 
 const bridgeDir = join(import.meta.dirname, '..')
 const runTests = process.argv.includes('--tests')
+// install-linux.sh runs before the user has signed in; the shim does not need a token.
+const skipLoginCheck = process.argv.includes('--skip-login-check')
 const isWindows = process.platform === 'win32'
 
 const step = (message) => console.log(`\n==> ${message}`)
@@ -56,11 +59,15 @@ function checkMsw() {
     console.warn(`Warning: ${warning}`)
   }
   if (!hasLoginToken()) {
-    fail(
-      'Not signed in to MSW Agent (no token in ~/.msw-agent-v2). Open the MSW Agent app, sign in once, then run this again.'
-    )
+    if (!skipLoginCheck) {
+      fail(
+        'Not signed in to MSW Agent (no token in ~/.msw-agent-v2). Open the MSW Agent app, sign in once, then run this again.'
+      )
+    }
+    console.warn('Warning: not signed in to MSW Agent yet. Sign in once before you chat from Orca.')
+  } else {
+    console.log('Signed in: token present.')
   }
-  console.log('Signed in: token present.')
   return install
 }
 

@@ -13,11 +13,13 @@ export const MIN_MSW_VERSION = '2.0.63'
 
 // python-runtime/manifest.json is deliberately not required: the Linux package ships no
 // bundled Python (the engine then runs Python through the bundled uv, see pythonRuntimeDir).
-const REQUIRED_FILES = [
-  ['app', 'scripts', 'dev-with-automation.mjs'],
-  ['app', 'scripts', 'msw-gateway.mjs'],
-  ['app', 'lib', 'engine-ports.mjs']
-]
+const REQUIRED_FILES = Object.freeze([
+  Object.freeze(['app', 'scripts', 'dev-with-automation.mjs']),
+  Object.freeze(['app', 'scripts', 'msw-gateway.mjs']),
+  Object.freeze(['app', 'lib', 'engine-ports.mjs'])
+])
+/** Files (relative to `resources/`) an install must have for the bridge to run its engine. */
+export const requiredInstallFiles = () => REQUIRED_FILES.map((parts) => parts.join('/'))
 const PYTHON_MANIFEST = ['python-runtime', 'manifest.json']
 
 /** Candidate `resources` directories of an MSW Agent install, most specific first. */
