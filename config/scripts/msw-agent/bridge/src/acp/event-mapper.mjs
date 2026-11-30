@@ -24,6 +24,12 @@ const TOOL_KINDS = Object.freeze({
   task_tracker: 'think',
   planning_file_editor: 'edit'
 })
+const PLAN_TOOL = 'update_plan' // Orca's task-list tool name: it feeds the docked task list
+const PLAN_STATUS = Object.freeze({
+  todo: 'pending',
+  in_progress: 'in_progress',
+  done: 'completed'
+})
 const FILE_EDITOR_READ_COMMANDS = new Set(['view'])
 const HIDDEN_TOOLS = new Set(['FinishTool', 'finish'])
 
@@ -36,6 +42,20 @@ const textOf = (blocks) =>
 const truncate = (text, max = MAX_TOOL_OUTPUT_CHARS) =>
   text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more characters)` : text
 
+/** MSW task_list → Orca update_plan input; [] is kept because Orca uses it to clear the dock. */
+function planInput(taskList) {
+  return Array.isArray(taskList)
+    ? {
+        plan: taskList.map((t) => ({
+          step: typeof t?.title === 'string' ? t.title : '',
+          status: PLAN_STATUS[t?.status] ?? 'pending'
+        }))
+      }
+    : undefined
+}
+
+const isPlanCall = (event) => event.tool_name === 'task_tracker' && event.action?.command === 'plan'
+
 export function toolKind(toolName, action = {}) {
   if (toolName === 'file_editor') {
     return FILE_EDITOR_READ_COMMANDS.has(action.command) ? 'read' : 'edit'
@@ -47,6 +67,9 @@ export function toolTitle(event) {
   const action = event.action ?? {}
   if (typeof event.summary === 'string' && event.summary.trim()) {
     return event.summary.trim()
+  }
+  if (isPlanCall(event)) {
+    return 'Update task list'
   }
   if (event.tool_name === 'terminal' && action.command) {
     return `Run: ${String(action.command).split('\n')[0]}`
@@ -152,22 +175,25 @@ export function mapEvent(event, state) {
         return out
       }
       const toolCallId = event.tool_call_id ?? event.id
+      const isPlan = isPlanCall(event)
       const call = {
         toolCallId,
         title: toolTitle(event),
         kind: toolKind(event.tool_name, event.action),
-        toolName: event.tool_name
+        toolName: event.tool_name,
+        ...(isPlan ? { isPlan: true } : {})
       }
       state.openToolCalls.set(toolCallId, call)
       out.updates.push({
         sessionUpdate: 'tool_call',
         toolCallId,
+        ...(isPlan ? { name: PLAN_TOOL } : {}),
         title: call.title,
         kind: call.kind,
         status: 'pending',
         locations: toolLocations(event.action),
         content: toolDiff(event.tool_name, event.action),
-        rawInput: event.action
+        rawInput: isPlan ? (planInput(event.action?.task_list) ?? event.action) : event.action
       })
       out.pendingAction = call
       return out
@@ -182,6 +208,7 @@ export function mapEvent(event, state) {
         }
         return out
       }
+      const openCall = state.openToolCalls.get(toolCallId)
       state.openToolCalls.delete(toolCallId)
       const obs = event.observation ?? {}
       const failed = event.kind !== 'ObservationEvent' || obs.is_error === true
@@ -191,9 +218,19 @@ export function mapEvent(event, state) {
           : event.kind === 'AgentErrorEvent'
             ? String(event.error ?? 'Tool error')
             : textOf(obs.content)
+      // The observation holds the applied list, so it overrides the action's input.
+      const planUpdate = openCall?.isPlan
+        ? {
+            name: PLAN_TOOL,
+            ...(!failed && Array.isArray(obs.task_list)
+              ? { rawInput: planInput(obs.task_list) }
+              : {})
+          }
+        : {}
       out.updates.push({
         sessionUpdate: 'tool_call_update',
         toolCallId,
+        ...planUpdate,
         status: failed ? 'failed' : 'completed',
         ...(text ? { content: textContent(truncate(text)) } : {})
       })
@@ -214,9 +251,10 @@ export function mapEvent(event, state) {
 
 /** Updates that close every still-open tool call (turn ended early). */
 export function closeOpenToolCalls(state, status = 'failed') {
-  const updates = [...state.openToolCalls.keys()].map((toolCallId) => ({
+  const updates = [...state.openToolCalls.values()].map(({ toolCallId, isPlan }) => ({
     sessionUpdate: 'tool_call_update',
     toolCallId,
+    ...(isPlan ? { name: PLAN_TOOL } : {}),
     status
   }))
   state.openToolCalls.clear()

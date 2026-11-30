@@ -1,7 +1,14 @@
-# Contract: `msw-acp` bridge ⇄ Orca (version 1.1)
+# Contract: `msw-acp` bridge ⇄ Orca (version 1.2)
 
 This contract is shared by the bridge (`config/scripts/msw-agent/bridge`) and the MSW Agent registration in Orca (`src/main/msw`).
 To change it, edit this file first and update the other side in the same change.
+
+**Changes in 1.2 (additive only, bridge 0.1.x):** `configOptions` now holds three selects: `model`
+(`category: "model"`), `effort` (`category: "thought_level"`, the efforts of the current model; global like the model)
+and `mode` (`category: "mode"`). `session/set_config_option` accepts `configId: "effort"` (invalid value → `-32602`).
+`task_tracker` with `command: "plan"` is emitted as `tool_call` / `tool_call_update` with `name: "update_plan"` and
+`rawInput: { plan: [{ step, status }] }` (`todo`/`in_progress`/`done` → `pending`/`in_progress`/`completed`); the observation's
+`task_list` overrides the action's. `command: "view"` stays a plain tool call.
 
 **Changes in 1.1 (additive only, bridge 0.1.x):** `initialize.agentCapabilities` now advertises
 `sessionCapabilities: { delete: {}, close: {} }` (the bridge already implemented both methods), and the
@@ -10,15 +17,15 @@ permission mode is additionally exposed as a `configOptions` entry with `categor
 
 ## 1. Executable
 
-| Item          | Value                                                                                                                                                                                            |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Command name  | `msw-acp`. On Windows this is the shim `msw-acp.cmd`; on Linux an executable `sh` script named `msw-acp`                                                                                         |
+| Item          | Value                                                                                                                                                                                                                                                                                                       |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command name  | `msw-acp`. On Windows this is the shim `msw-acp.cmd`; on Linux an executable `sh` script named `msw-acp`                                                                                                                                                                                                    |
 | Shim location | `%USERPROFILE%\.msw-orca\bin\msw-acp.cmd` (Windows) or `~/.msw-orca/bin/msw-acp` (Linux), installed by `node scripts/install-shim.mjs` with absolute paths to the bridge. During development `bin\msw-acp.cmd` / `bin/msw-acp` in this directory works in place. Orca finds it through `installDirectories` |
-| ACP mode      | `msw-acp acp`: JSON-RPC 2.0 over stdio, one message per line (newline-delimited JSON, ACP standard)                                                                                              |
-| Version       | `msw-acp --version` prints exactly one line on **stdout**, `msw-acp <semver>` (e.g. `msw-acp 0.1.0`), exit code 0, and does not start the engine. The MSW Agent version, its path and warnings (such as "older than 2.0.63") go to **stderr** |
-| Login         | `msw-acp login` opens the MSW Agent desktop app (Windows: `MSW Agent.exe`; Linux: `/opt/MSW Agent/msw-agent`, needs a display) so the user can sign in. It returns 0 if a token already exists |
-| stdout        | In `acp` mode, stdout carries **ACP only**. Every log goes to stderr or to a file                                                                                                                |
-| Shutdown      | stdin closing (EOF) or SIGTERM makes the bridge exit. The shared MSW engine **keeps running** (step 1 already guarantees this, even under `taskkill /t /f`)                                      |
+| ACP mode      | `msw-acp acp`: JSON-RPC 2.0 over stdio, one message per line (newline-delimited JSON, ACP standard)                                                                                                                                                                                                         |
+| Version       | `msw-acp --version` prints exactly one line on **stdout**, `msw-acp <semver>` (e.g. `msw-acp 0.1.0`), exit code 0, and does not start the engine. The MSW Agent version, its path and warnings (such as "older than 2.0.63") go to **stderr**                                                               |
+| Login         | `msw-acp login` opens the MSW Agent desktop app (Windows: `MSW Agent.exe`; Linux: `/opt/MSW Agent/msw-agent`, needs a display) so the user can sign in. It returns 0 if a token already exists                                                                                                              |
+| stdout        | In `acp` mode, stdout carries **ACP only**. Every log goes to stderr or to a file                                                                                                                                                                                                                           |
+| Shutdown      | stdin closing (EOF) or SIGTERM makes the bridge exit. The shared MSW engine **keeps running** (step 1 already guarantees this, even under `taskkill /t /f`)                                                                                                                                                 |
 
 Orca side: `command: 'msw-acp'`, `args: () => ['acp']`, `versionArgs` left unset (`--version` is fast),
 `loginCommand: ['msw-acp', 'login']`, `installDirectories: ({ homePath }) => [join(homePath, '.msw-orca', 'bin')]`.
@@ -39,12 +46,12 @@ Orca side: `command: 'msw-acp'`, `args: () => ['acp']`, `versionArgs` left unset
 | `session/prompt`            | Sends the message to MSW and streams `session/update` until the turn ends. Returns `{ stopReason }`, one of `end_turn`, `cancelled`, `max_tokens`, `refusal`                                                                                                                                                                                                                                          |
 | `session/cancel`            | Interrupts the running MSW turn. The pending `session/prompt` then returns `stopReason: "cancelled"`                                                                                                                                                                                                                                                                                                  |
 | `session/set_mode`          | Switches the access mode (see §4)                                                                                                                                                                                                                                                                                                                                                                     |
-| `session/set_config_option` | `configId: "model"` switches the MSW model (see §5); `configId: "mode"` switches the access mode (same code path as `set_mode`, see §4). Every reply carries the full `configOptions` (model + mode)                                                                                                                                                                                                  |
+| `session/set_config_option` | `configId: "model"` switches the MSW model and `configId: "effort"` its reasoning effort (see §5); `configId: "mode"` switches the access mode (same code path as `set_mode`, see §4). Every reply carries the full `configOptions` (model + effort + mode)                                                                                                                                           |
 | `session/set_model`         | (unstable alias) same as above, `modelId` = alias                                                                                                                                                                                                                                                                                                                                                     |
 | `session/delete`            | Drops the session in the bridge; the MSW conversation, if one was created, is kept so it stays visible in the MSW app                                                                                                                                                                                                                                                                                 |
 | `session/load`              | **Not supported in v1** (`loadSession: false`)                                                                                                                                                                                                                                                                                                                                                        |
 
-`session/update` kinds emitted: `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update` (v1 does not emit `plan` or `current_mode_update`: modes change only when the client asks).
+`session/update` kinds emitted: `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update` (v1 does not emit `plan` or `current_mode_update`: modes change only when the client asks). Since 1.2, `task_tracker` `plan` calls carry `name: "update_plan"` and `rawInput: { plan: [{ step, status }] }` so Orca's task list shows them; they still go through the normal permission flow.
 Permission requests: `session/request_permission` with options `allow_once`, `allow_always` (= allow this tool for the rest of the chat), `reject_once`. After a `session/cancel` the bridge never answers a pending MSW confirmation; it interrupts the turn.
 
 ## 4. Permission modes (ACP session modes)
@@ -66,10 +73,11 @@ Orca side: `permissionModeConfig: { values: { ask: 'ask', auto: 'auto', 'full-ac
 
 ## 5. Models
 
-`session/new` returns `configOptions: [{ id: "model", category: "model", type: "select", currentValue, options }, { id: "mode", … }]`
+`session/new` returns `configOptions: [{ id: "model", category: "model", type: "select", currentValue, options }, { id: "effort", category: "thought_level", … }, { id: "mode", … }]`
 (stable ACP v1; the mode entry since 1.1 — see §4), plus the unstable `models: { currentModelId, availableModels }` field for older clients.
 The values are the aliases `balance`, `performance` and `ultimate`, read from `GET /api/msw/status` (models under maintenance are omitted).
-**Note:** model selection in MSW is **global** (`POST /api/msw/config`), so switching it in Orca also changes it in the MSW app.
+**Note:** model and effort selection in MSW are **global** (`POST /api/msw/config`), so switching them in Orca also changes them in the MSW app; with a conversation, that conversation is moved onto the new profile immediately. The bridge does not push `config_option_update` across separate chats, so another already-open chat keeps displaying its earlier selection until reopened or changed there.
+The `effort` options come from `status.efforts` (else the model's `effortOptions`, else low/medium/high) and are replaced whenever the model changes.
 Orca side: `modelDiscovery: { kind: 'session', listingNamesConfiguredModel: false }`.
 
 ## 6. Instructions / context

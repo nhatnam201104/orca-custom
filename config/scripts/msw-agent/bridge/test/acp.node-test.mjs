@@ -1,56 +1,27 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { tmpdir } from 'node:os'
-import { resolve } from 'node:path'
 import {
   closeOpenToolCalls,
   createMapperState,
   mapEvent,
   promptToMswContent
 } from '../src/acp/event-mapper.mjs'
-import { REJECT_REASON, runTurn } from '../src/acp/turn-runner.mjs'
+import { REJECT_REASON } from '../src/acp/turn-runner.mjs'
 import { createBridge } from '../src/acp/bridge.mjs'
 import { EventStream } from '../src/acp/event-stream.mjs'
-
-// An absolute working directory on any host (the bridge rejects relative cwd values).
-const PROJ_DIR = resolve(tmpdir(), 'proj')
-
-// ── fixtures (shapes captured from a real MSW 2.0.63 conversation) ───────────
-
-const delta = (content) => ({
-  id: `d-${Math.random()}`,
-  kind: 'StreamingDeltaEvent',
-  source: 'agent',
-  content
-})
-const status = (value) => ({
-  id: `s-${Math.random()}`,
-  kind: 'ConversationStateUpdateEvent',
-  key: 'execution_status',
-  value
-})
-const assistant = (text) => ({
-  id: `m-${Math.random()}`,
-  kind: 'MessageEvent',
-  source: 'agent',
-  llm_message: { role: 'assistant', content: [{ type: 'text', text }] }
-})
-const action = (id, tool_name, act, extra = {}) => ({
-  id: `a-${id}`,
-  kind: 'ActionEvent',
-  source: 'agent',
-  tool_name,
-  tool_call_id: id,
-  action: act,
-  thought: [],
-  ...extra
-})
-const observation = (id, text, is_error = false) => ({
-  id: `o-${id}`,
-  kind: 'ObservationEvent',
-  tool_call_id: id,
-  observation: { content: [{ type: 'text', text }], is_error }
-})
+import {
+  PROJ_DIR,
+  action,
+  assistant,
+  bridgeWith,
+  delta,
+  fakeStream,
+  harness,
+  observation,
+  status,
+  tick,
+  turn
+} from './acp-test-fixtures.mjs'
 
 // ── event mapper ─────────────────────────────────────────────────────────────
 
@@ -145,61 +116,6 @@ test('promptToMswContent converts text, images and embedded resources', () => {
 })
 
 // ── turn runner ──────────────────────────────────────────────────────────────
-
-function fakeStream() {
-  const listeners = new Set()
-  const fatals = new Set()
-  return {
-    subscribe: (fn, onFatal) => {
-      listeners.add(fn)
-      if (onFatal) {
-        fatals.add(onFatal)
-      }
-      return () => {
-        listeners.delete(fn)
-        fatals.delete(onFatal)
-      }
-    },
-    emit: (...events) => events.forEach((e) => listeners.forEach((fn) => fn(e))),
-    die: (err) => fatals.forEach((fn) => fn(err))
-  }
-}
-
-function harness({ answers = [], onSend, permission } = {}) {
-  const stream = fakeStream()
-  const calls = { confirmations: [], interrupts: 0, updates: [], permissionAsks: 0 }
-  const api = {
-    sendMessage: async () => onSend?.(stream),
-    respondToConfirmation: async (_id, accept, reason) =>
-      calls.confirmations.push({ accept, reason }),
-    interrupt: async () => {
-      calls.interrupts += 1
-      stream.emit(status('paused'))
-    }
-  }
-  const requestPermission = async (toolCall) => {
-    calls.permissionAsks += 1
-    calls.lastAsked = toolCall
-    if (permission) {
-      return permission(toolCall)
-    }
-    return { outcome: { outcome: 'selected', optionId: answers.shift() ?? 'allow_once' } }
-  }
-  const sendUpdate = async (u) => calls.updates.push(u)
-  return { stream, api, calls, requestPermission, sendUpdate }
-}
-
-const turn = (h, extra = {}) =>
-  runTurn({
-    api: h.api,
-    conversationId: 'c',
-    stream: h.stream,
-    content: [],
-    sendUpdate: h.sendUpdate,
-    requestPermission: h.requestPermission,
-    alwaysAllowed: new Set(),
-    ...extra
-  })
 
 test('runTurn asks permission for a confirmation and ends with end_turn', async () => {
   const h = harness({
@@ -300,8 +216,6 @@ test('runTurn surfaces an MSW conversation error as a failed request', async () 
   })
   await assert.rejects(turn(h), /MSW Agent error: quota exceeded/)
 })
-
-const tick = () => new Promise((r) => setTimeout(r, 10))
 
 test('cancel while a permission request is pending rejects the MSW confirmation and never accepts', async () => {
   const controller = new AbortController()
@@ -544,42 +458,6 @@ test('promptToMswContent escapes the context wrapper and notes unsupported attac
 })
 
 // ── bridge (session handling) ────────────────────────────────────────────────
-
-function bridgeWith({ loggedIn = true, engineError, streamFactory, apiExtra = {} } = {}) {
-  const created = []
-  const api = {
-    status: async () => ({
-      model: 'performance',
-      models: [
-        { alias: 'balance' },
-        { alias: 'performance' },
-        { alias: 'ultimate', maintenance: true }
-      ]
-    }),
-    createConversation: async (args) => (created.push(args), { id: 'conv-1' }),
-    eventsSocketUrl: () => 'ws://x',
-    sessionApiKey: () => 'k',
-    applyAccessMode: async () => {},
-    sendMessage: async () => {},
-    respondToConfirmation: async () => {},
-    interrupt: async () => {},
-    ...apiExtra
-  }
-  const bridge = createBridge({
-    version: '0.0.0-test',
-    hasLoginToken: () => loggedIn,
-    ensureEngine: async () => {
-      if (engineError) {
-        throw new Error(engineError)
-      }
-    },
-    apiFactory: () => api,
-    ...(streamFactory ? { streamFactory } : {}),
-    log: () => {},
-    env: {}
-  })
-  return { bridge, created }
-}
 
 test('session/new needs a sign-in and an absolute cwd', async () => {
   await assert.rejects(

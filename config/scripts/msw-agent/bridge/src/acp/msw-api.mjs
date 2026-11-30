@@ -56,6 +56,8 @@ export function createMswApi({
     return text ? JSON.parse(text) : null
   }
 
+  const setConfig = (patch, conversationId) =>
+    call('POST', '/api/msw/config', { ...patch, ...(conversationId ? { conversationId } : {}) })
   const conv = (id) => `/api/conversations/${encodeURIComponent(id)}`
 
   return Object.freeze({
@@ -108,9 +110,10 @@ export function createMswApi({
 
     /** MSW gateway status: current model and the model catalogue. */
     status: () => call('GET', '/api/msw/status'),
-    /** Switch the (global) MSW model; with a conversation id, also move that conversation onto it. */
-    setModel: (model, conversationId) =>
-      call('POST', '/api/msw/config', { model, ...(conversationId ? { conversationId } : {}) }),
+    /** Patch the (global) MSW model/effort; with a conversation id, also move that conversation onto it. */
+    setConfig,
+    setModel: (model, conversationId) => setConfig({ model }, conversationId),
+    setEffort: (effort, conversationId) => setConfig({ effort }, conversationId),
 
     /** Event socket URL. Carries no credentials: the key goes in the first message (see EventStream). */
     eventsSocketUrl: (id) =>

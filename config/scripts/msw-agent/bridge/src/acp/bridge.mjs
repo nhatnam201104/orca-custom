@@ -16,9 +16,16 @@ import { runTurn } from './turn-runner.mjs'
 export const AUTH_METHOD_ID = 'msw-login'
 export const MODEL_CONFIG_ID = 'model'
 export const MODE_CONFIG_ID = 'mode'
+export const EFFORT_CONFIG_ID = 'effort'
 const DEFAULT_MODE = 'ask'
 const SHUTDOWN_STOP_TIMEOUT_MS = 2_000
 const FALLBACK_MODELS = Object.freeze([{ alias: 'balance', label: 'Balance' }])
+const FALLBACK_EFFORTS = Object.freeze([
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' }
+])
+const PREFERRED_EFFORT = 'high'
 
 export const MODES = Object.freeze([
   { id: 'ask', name: 'Ask', description: 'Ask before every action' },
@@ -46,14 +53,41 @@ export const authRequired = () =>
 const invalidParams = (message) => new BridgeError(-32602, message)
 const sessionNotFound = (id) => new BridgeError(-32002, `Session not found: ${id}`)
 
+/** Efforts of the active model; none when MSW status is unavailable, so no option is offered blindly. */
+function effortChoices(status, activeModel) {
+  if (!status) {
+    return []
+  }
+  if (
+    status.model === activeModel?.alias &&
+    Array.isArray(status.efforts) &&
+    status.efforts.length
+  ) {
+    return status.efforts
+  }
+  if (Array.isArray(activeModel?.effortOptions) && activeModel.effortOptions.length) {
+    return activeModel.effortOptions
+  }
+  return FALLBACK_EFFORTS
+}
+
 function modelOptions(status) {
   const models = (status?.models ?? []).filter((m) => m.enabled !== false && m.maintenance !== true)
   const list = models.length ? models : FALLBACK_MODELS
   const current = list.some((m) => m.alias === status?.model) ? status.model : list[0].alias
-  return { list, current }
+  const efforts = effortChoices(
+    status,
+    list.find((m) => m.alias === current)
+  )
+  const currentEffort = efforts.some((e) => e.value === status?.effort)
+    ? status.effort
+    : efforts.some((e) => e.value === PREFERRED_EFFORT)
+      ? PREFERRED_EFFORT
+      : efforts[0]?.value
+  return { list, current, efforts, currentEffort }
 }
 
-function modelConfig({ list, current }) {
+function modelConfig({ list, current, efforts, currentEffort }) {
   return {
     configOptions: [
       {
@@ -67,7 +101,23 @@ function modelConfig({ list, current }) {
           name: m.label ?? m.alias,
           ...(m.description ? { description: m.description } : {})
         }))
-      }
+      },
+      ...(efforts.length
+        ? [
+            {
+              id: EFFORT_CONFIG_ID,
+              name: 'Effort',
+              category: 'thought_level',
+              type: 'select',
+              currentValue: currentEffort,
+              options: efforts.map((e) => ({
+                value: e.value,
+                name: e.label ?? e.value,
+                ...(e.description || e.warning ? { description: e.description ?? e.warning } : {})
+              }))
+            }
+          ]
+        : [])
     ],
     models: {
       currentModelId: current,
@@ -92,7 +142,7 @@ function modeConfigOption(modeId) {
   }
 }
 
-/** configOptions (model + mode) plus the legacy `models` field, from cached model info. */
+/** configOptions (model + effort + mode) plus the legacy `models` field, from cached model info. */
 function configPayload(modeId, models) {
   const { configOptions, models: legacyModels } = modelConfig(models)
   return { configOptions: [...configOptions, modeConfigOption(modeId)], models: legacyModels }
@@ -110,6 +160,7 @@ export function createBridge({
   const sessions = new Map()
   let api = null
   let lastModels = null // last known model catalogue/status, so mode replies need no extra status call
+  let lastModelsLive = false
   const getApi = () => (api ??= apiFactory())
 
   function session(id) {
@@ -142,13 +193,37 @@ export function createBridge({
     s.stream = stream
   }
 
+  /** Adopt a POST /api/msw/config reply as the new catalogue; fall back to status() when it carries none. */
+  async function adoptConfigReply(reply, applied) {
+    const hasModels = Array.isArray(reply?.models) && reply.models.length > 0
+    const status = hasModels ? { ...applied, ...reply } : await getApi().status()
+    lastModels = modelOptions(status)
+    lastModelsLive = Boolean(status)
+    return lastModels
+  }
+
   async function switchModel(s, value) {
-    const { list } = modelOptions(await getApi().status())
-    if (!list.some((m) => m.alias === value)) {
-      throw invalidParams(`Unknown or unavailable MSW model: ${value}`)
+    let known = lastModels ?? modelOptions(await getApi().status())
+    if (!known.list.some((m) => m.alias === value)) {
+      known = modelOptions(await getApi().status()) // the server may have just enabled it
+      if (!known.list.some((m) => m.alias === value)) {
+        throw invalidParams(`Unknown or unavailable MSW model: ${value}`)
+      }
     }
-    await getApi().setModel(value, s.conversationId ?? undefined)
-    return configPayload(s.mode, (lastModels = modelOptions(await getApi().status())))
+    const updated = await getApi().setModel(value, s.conversationId ?? undefined)
+    return configPayload(s.mode, await adoptConfigReply(updated, { model: value }))
+  }
+
+  async function switchEffort(s, value) {
+    const known = lastModels ?? modelOptions(await getApi().status())
+    if (!known.efforts.some((e) => e.value === value)) {
+      throw invalidParams(`Unknown or unavailable MSW effort: ${value}`)
+    }
+    const updated = await getApi().setEffort(value, s.conversationId ?? undefined)
+    return configPayload(
+      s.mode,
+      await adoptConfigReply(updated, { model: known.current, effort: value })
+    )
   }
 
   /** The single mode-switching path: validate, apply to MSW when a conversation exists, then record it. */
@@ -221,11 +296,23 @@ export function createBridge({
         turnDone: null,
         alwaysAllowed: new Set()
       })
-      lastModels = modelOptions(
-        await getApi()
+      if (lastModelsLive) {
+        // Answer from the live cache and refresh behind it: status() can wait on MSW's catalogue refresh.
+        void getApi()
+          .status()
+          .then((st) => {
+            if (st) {
+              lastModels = modelOptions(st)
+            }
+          })
+          .catch(() => {})
+      } else {
+        const st = await getApi()
           .status()
           .catch(() => null)
-      )
+        lastModels = modelOptions(st)
+        lastModelsLive = Boolean(st)
+      }
       return {
         sessionId: id,
         modes: { currentModeId: DEFAULT_MODE, availableModes: MODES },
@@ -283,6 +370,10 @@ export function createBridge({
         return {
           configOptions: configPayload(s.mode, lastModels ?? modelOptions(null)).configOptions
         }
+      }
+      if (configId === EFFORT_CONFIG_ID) {
+        const { configOptions } = await switchEffort(s, value)
+        return { configOptions }
       }
       if (configId !== MODEL_CONFIG_ID) {
         throw invalidParams(`Unknown config option: ${configId}`)

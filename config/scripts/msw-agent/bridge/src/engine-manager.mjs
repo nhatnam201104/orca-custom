@@ -29,6 +29,9 @@ const SRC_DIR = import.meta.dirname
 const SUPERVISOR_SCRIPT = join(SRC_DIR, 'engine-supervisor.mjs')
 const LAUNCHER_SCRIPT = join(SRC_DIR, 'engine-launcher.mjs')
 const POLL_INTERVAL_MS = 1_000
+// Cold start: poll fast while our own just-spawned supervisor has not opened the port yet.
+const FAST_POLL_INTERVAL_MS = 250
+const FAST_POLL_WINDOW_MS = 10_000
 const AUTH_FAILURE_LIMIT = 5 // consecutive 401s (~5 s) before blaming the key, not a mid-boot key rotation
 const UNHEALTHY_LIMIT = 5
 const PROGRESS_INTERVAL_MS = 30_000
@@ -184,6 +187,7 @@ export async function ensureEngine({
   }
   const deadline = deps.now() + timeoutMs
   let ours = null // { pid, logOffset } of the supervisor this call started
+  let startedAtMs = 0
   let lock = null // start lock; handed to our supervisor once spawned
   let authFailures = 0
   let unhealthy = 0
@@ -233,7 +237,7 @@ export async function ensureEngine({
         ) {
           say(startingMessage(install))
           ours = await deps.spawnSupervisor(install)
-          lastProgressAt = deps.now()
+          startedAtMs = lastProgressAt = deps.now()
           lock.transferTo(ours.pid)
           continue
         }
@@ -248,7 +252,13 @@ export async function ensureEngine({
         const last = lastLogLine(ours.logOffset)
         say(`Still starting the MSW engine (${elapsed} s)…${last ? ` ${last}` : ''}`)
       }
-      await deps.sleep(POLL_INTERVAL_MS)
+      const isColdStart =
+        ours !== null &&
+        (probe.state === EngineState.DOWN ||
+          probe.state === EngineState.STARTING ||
+          probe.state === EngineState.HEALTHY) &&
+        deps.now() - startedAtMs < FAST_POLL_WINDOW_MS
+      await deps.sleep(isColdStart ? FAST_POLL_INTERVAL_MS : POLL_INTERVAL_MS)
     }
   } finally {
     lock?.release()
