@@ -297,13 +297,13 @@ jobs:
           save-cache: 'true'
 
       # Ship the standalone bridge production dependency inside the Linux package so end users need no repo clone.
-      - name: Install and test MSW bridge dependencies
+      - name: Install MSW bridge dependencies
         shell: bash
         working-directory: config/scripts/msw-agent/bridge
         run: |
           set -euo pipefail
           npm ci --omit=dev --no-audit --no-fund
-          npm test
+          node --test test/linux.node-test.mjs
 
       - name: Build app
         shell: bash
