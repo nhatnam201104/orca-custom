@@ -1,6 +1,6 @@
 # MSW Agent in Orca on Windows
 
-Orca can chat with the [MSW Agent](https://msoftware.net) desktop app's engine through an ACP bridge (`msw-acp`). This page covers a Windows machine that already has MSW Agent installed. It does **not** need Visual Studio, Node 24 or Bun unless you want to build Orca from source.
+Orca can chat with the [MSW Agent](https://msoftware.net) desktop app's engine through an ACP bridge (`msw-acp`). This page covers a Windows machine that already has MSW Agent installed. It does **not** need Visual Studio, Node 24 or Bun unless you want to build Orca from source. For Ubuntu Linux (x64), see `docs/msw-agent-linux-setup.md`.
 
 Two flows:
 
