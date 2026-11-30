@@ -1,0 +1,4 @@
+# POSIX scripts must keep LF line endings on every checkout host (a CRLF shebang does not run).
+*.sh text eol=lf
+bridge/bin/msw-acp text eol=lf
+bridge/bin/msw-engine text eol=lf

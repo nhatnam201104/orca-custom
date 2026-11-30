@@ -1,0 +1,18 @@
+#!/bin/sh
+# msw-engine: manage the headless MSW Agent engine (POSIX launcher; see msw-node.sh for the Node.js choice).
+set -eu
+here=$(
+  self=$0
+  while [ -L "$self" ]; do
+    link=$(readlink -- "$self")
+    case $link in
+      /*) self=$link ;;
+      *) self=$(dirname -- "$self")/$link ;;
+    esac
+  done
+  CDPATH='' cd -- "$(dirname -- "$self")" && pwd -P
+)
+# shellcheck source=msw-node.sh
+. "$here/msw-node.sh"
+node=$(msw_find_node) || exit 127
+exec "$node" "$here/../src/cli.mjs" "$@"
