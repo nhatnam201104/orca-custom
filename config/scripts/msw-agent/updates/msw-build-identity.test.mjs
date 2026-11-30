@@ -14,11 +14,11 @@ describe('msw-build-identity', () => {
   it('points the MSW build at the public releases-only repo', () => {
     const env = { ORCA_MSW_BUILD: '1' }
     expect(msw.isMswBuild(env)).toBe(true)
-    expect(msw.mswUpdateRepo(env)).toBe('nhatnam201104/orca-custom-releases')
+    expect(msw.mswUpdateRepo(env)).toBe('nhatnam201104/suagent')
     expect(msw.mswPublishConfig(env)).toEqual({
       provider: 'github',
       owner: 'nhatnam201104',
-      repo: 'orca-custom-releases',
+      repo: 'suagent',
       releaseType: 'release'
     })
   })

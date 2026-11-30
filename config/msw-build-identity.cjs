@@ -13,7 +13,7 @@ const MSW_PRODUCT_NAME = 'Orca MSW'
 // electron-builder derives updaterCacheDirName (%LOCALAPPDATA%\orca-msw-updater) from this name.
 const MSW_PACKAGE_NAME = 'orca-msw'
 // Public, releases-only repo (no source). ORCA_MSW_UPDATE_REPO overrides it for another fork.
-const MSW_DEFAULT_UPDATE_REPO = 'nhatnam201104/orca-custom-releases'
+const MSW_DEFAULT_UPDATE_REPO = 'nhatnam201104/suagent'
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
 function isMswBuild(env = process.env) {

@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const MSW_REPO = 'nhatnam201104/orca-custom-releases'
+const MSW_REPO = 'nhatnam201104/suagent'
 const requestedUrls: string[] = []
 
 /** A HEAD request that answers with a single redirect, the way GitHub's release URLs do. */

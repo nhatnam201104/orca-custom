@@ -42,7 +42,7 @@ describe('electron-builder config identity switch', () => {
       productName: 'Orca MSW'
     })
     expect(config.protocols).toBeUndefined()
-    expect(config.publish).toMatchObject({ owner: 'nhatnam201104', repo: 'orca-custom-releases' })
+    expect(config.publish).toMatchObject({ owner: 'nhatnam201104', repo: 'suagent' })
     expect(config.win.signtoolOptions.publisherName).toBeUndefined()
     expect(config.win.verifyUpdateCodeSignature).toBe(false)
   })

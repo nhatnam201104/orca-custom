@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RELEASES_REPO: ${{ vars.MSW_RELEASES_REPO || 'nhatnam201104/orca-custom-releases' }}
+  RELEASES_REPO: ${{ vars.MSW_RELEASES_REPO || 'nhatnam201104/suagent' }}
 
 jobs:
   build-win:
@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 90
     env:
       ORCA_MSW_BUILD: '1'
-      ORCA_MSW_UPDATE_REPO: ${{ vars.MSW_RELEASES_REPO || 'nhatnam201104/orca-custom-releases' }}
+      ORCA_MSW_UPDATE_REPO: ${{ vars.MSW_RELEASES_REPO || 'nhatnam201104/suagent' }}
       ORCA_BACKGROUND_LAUNCH: '1'
       NODE_OPTIONS: --max-old-space-size=4096
       HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}

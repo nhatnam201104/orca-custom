@@ -21,7 +21,7 @@ The setup scripts check these first and list everything that is missing before t
 ## Install the prebuilt Orca MSW
 
 1. Install MSW Agent and sign in.
-2. Download `orca-windows-setup.exe` from the newest release of the public releases repo, `github.com/nhatnam201104/orca-custom-releases` (no login needed), and run it. The installer is **unsigned**, so SmartScreen shows "Windows protected your PC": choose **More info → Run anyway**. If Smart App Control blocks it, ask your administrator for an exception. Without a published release, a build run's `orca-msw-windows-installer` artifact (Actions → MSW Build and Publish) holds the same installer.
+2. Download `orca-windows-setup.exe` from the newest release of the public releases repo, `github.com/nhatnam201104/suagent` (no login needed), and run it. The installer is **unsigned**, so SmartScreen shows "Windows protected your PC": choose **More info → Run anyway**. If Smart App Control blocks it, ask your administrator for an exception. Without a published release, a build run's `orca-msw-windows-installer` artifact (Actions → MSW Build and Publish) holds the same installer.
 3. Clone the source repo and set up the bridge:
 
    ```bat
@@ -54,7 +54,7 @@ No: Orca MSW installs and runs beside an official Orca without touching it. The 
 | Single-instance lock, runtime pipes, profiles, DBs, logs, Codex homes | under the official user data  | under `%APPDATA%\Orca MSW`                                                    |
 | Relocated terminal-daemon host root                                   | `%LOCALAPPDATA%\Orca`         | `%LOCALAPPDATA%\Orca MSW` (code and NSIS hooks both follow `${APP_FILENAME}`) |
 | Update staging                                                        | `%LOCALAPPDATA%\orca-updater` | `%LOCALAPPDATA%\orca-msw-updater`                                             |
-| Update feed                                                           | `stablyai/orca`               | `nhatnam201104/orca-custom-releases`                                          |
+| Update feed                                                           | `stablyai/orca`               | `nhatnam201104/suagent`                                                       |
 | `orca://` links (sign-in and share links)                             | registered                    | **not registered**, so an official Orca keeps them                            |
 | `orca` command on PATH (Settings, Command line)                       | available                     | **unavailable**; the option reports that Orca MSW registers no shell command  |
 
@@ -102,7 +102,7 @@ Update: `git pull`, then `setup.cmd` again.
 stablyai/orca ──(daily sync)──▶ orca-custom (private, source)
                                    │  MSW Build and Publish (windows-2022)
                                    ▼
-                       orca-custom-releases (public, assets only)
+                               suagent (public, assets only)
                                    │  latest.yml + installer
                                    ▼
                           installed Orca MSW (updater, no token)
@@ -110,8 +110,8 @@ stablyai/orca ──(daily sync)──▶ orca-custom (private, source)
 
 ### One-time setup
 
-1. Create the **public** repo `nhatnam201104/orca-custom-releases` (no source, just releases). The app reads it anonymously.
-2. Create a fine-grained personal access token: resource owner `nhatnam201104`, **repository access: only `orca-custom-releases`**, permission **Contents: Read and write**. Store it in `orca-custom` as the Actions secret `RELEASES_TOKEN` (Settings → Secrets and variables → Actions). Nothing else uses it.
+1. Create the **public** repo `nhatnam201104/suagent` (no source, just releases). The app reads it anonymously.
+2. Create a fine-grained personal access token: resource owner `nhatnam201104`, **repository access: only `suagent`**, permission **Contents: Read and write**. Store it in `orca-custom` as the Actions secret `RELEASES_TOKEN` (Settings → Secrets and variables → Actions). Nothing else uses it.
 3. Make `main` the default branch of `orca-custom` and enable Actions. Another fork can set the repository variable `MSW_RELEASES_REPO` (`owner/name`) instead of editing files.
 
 Without `RELEASES_TOKEN`, everything still runs; builds just stop at the workflow artifact.
@@ -171,7 +171,7 @@ Orca MSW ──ACP over stdio──▶ msw-acp (%USERPROFILE%\.msw-orca\bin\msw-
 | Checksum mismatch during bootstrap                                    | The download was altered or truncated; nothing is installed. Retry on another network.                                                                                                                                                      |
 | `Missing prerequisites` from `setup.cmd`                              | Install the listed items; nothing was changed.                                                                                                                                                                                              |
 | Installer blocked by SmartScreen                                      | The installer is unsigned: **More info → Run anyway**.                                                                                                                                                                                      |
-| No update offered                                                     | The updater only sees a release in `orca-custom-releases` whose version is higher; check that repo's newest release and its `latest.yml`.                                                                                                   |
+| No update offered                                                     | The updater only sees a release in `suagent` whose version is higher; check that repo's newest release and its `latest.yml`.                                                                                                                |
 | A sync issue is open                                                  | See "Upstream sync" above; nothing was published.                                                                                                                                                                                           |
 
 ## Known limits
