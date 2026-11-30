@@ -352,12 +352,13 @@ jobs:
           [[ "$deb_ver" == "$VERSION" ]] || { echo "::error::Unexpected deb Version: $deb_ver"; exit 1; }
           [[ "$deb_arch" == "amd64" ]] || { echo "::error::Unexpected deb Architecture: $deb_arch"; exit 1; }
 
-          deb_list="$(dpkg-deb -c "$deb")"
-          if printf '%s\n' "$deb_list" | grep -E ' \./usr/bin/orca($|-)' >/dev/null; then
+          deb_list_file="$(mktemp)"
+          dpkg-deb -c "$deb" > "$deb_list_file"
+          if grep -Eq ' \./usr/bin/orca($|-)' "$deb_list_file"; then
             echo "::error::.deb must not ship any /usr/bin/orca* command"
             exit 1
           fi
-          if printf '%s\n' "$deb_list" | grep '/resources/node-runtime' >/dev/null; then
+          if grep -q '/resources/node-runtime' "$deb_list_file"; then
             echo "::error::.deb must not ship the AppImage node-runtime"
             exit 1
           fi
@@ -365,24 +366,26 @@ jobs:
           [[ "$deb_marker" == "deb" ]] || { echo "::error::Expected deb marker, got: $deb_marker"; exit 1; }
 
           desktop_entry="$(dpkg-deb --fsys-tarfile "$deb" | tar -xOf - './usr/share/applications/orca-msw.desktop')"
-          if printf '%s\n' "$desktop_entry" | grep -q 'x-scheme-handler/orca'; then
+          if grep -q 'x-scheme-handler/orca' <<< "$desktop_entry"; then
             echo "::error::orca-msw.desktop must not register orca://"
             exit 1
           fi
           apparmor_profile="$(dpkg-deb --fsys-tarfile "$deb" | tar -xOf - './opt/Orca MSW/resources/apparmor-profile')"
-          printf '%s\n' "$apparmor_profile" | grep -q '"/opt/Orca MSW/orca-msw"'
+          grep -q '"/opt/Orca MSW/orca-msw"' <<< "$apparmor_profile"
 
           for exec_rel in \
             './opt/Orca MSW/resources/msw-agent/install-linux.sh' \
             './opt/Orca MSW/resources/msw-agent/bridge/bin/msw-acp' \
             './opt/Orca MSW/resources/msw-agent/bridge/bin/msw-engine' \
             './opt/Orca MSW/resources/msw-agent/bridge/bin/msw-node.sh'; do
-            if ! printf '%s\n' "$deb_list" | grep -F " $exec_rel" | grep -q '^-[rwx-]\{2\}x'; then
-              echo "::error::Missing or non-executable in .deb: $exec_rel"
+            exec_line="$(grep -F " $exec_rel" "$deb_list_file" || true)"
+            if [[ ! "$exec_line" =~ ^-[rwx-]{2}x ]]; then
+              echo "::error::Missing or non-executable in .deb: $exec_rel ($exec_line)"
               exit 1
             fi
           done
-          printf '%s\n' "$deb_list" | grep -Fq ' ./opt/Orca MSW/resources/msw-agent/bridge/node_modules/@agentclientprotocol/sdk/package.json'
+          grep -Fq ' ./opt/Orca MSW/resources/msw-agent/bridge/node_modules/@agentclientprotocol/sdk/package.json' "$deb_list_file"
+          rm -f "$deb_list_file"
 
           # Verify AppImage extraction, package-type, bundled Node, desktop file, and bundled bridge + exec bits.
           appimage_root="$(mktemp -d)"
