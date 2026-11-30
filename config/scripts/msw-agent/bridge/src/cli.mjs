@@ -4,6 +4,8 @@
  *
  *   msw-engine status         show engine / login / ownership state (JSON)
  *   msw-engine start          attach to or start the engine, wait until healthy
+ *                             (MSW_ENGINE_READY_TIMEOUT_SEC overrides the wait; the first start on
+ *                             Linux downloads Python and can take several minutes)
  *   msw-engine stop [--force] stop the engine this bridge started
  *   msw-engine logs [N]       print the last N supervisor log lines (default 40)
  */
@@ -24,6 +26,9 @@ async function run([command, ...rest]) {
       const started = Date.now()
       const result = await ensureEngine({ onStatus: (msg) => console.error(msg) })
       print({ ...result, elapsedMs: Date.now() - started })
+      for (const warning of result.warnings ?? []) {
+        console.error(`Warning: ${warning}`)
+      }
       if (!result.loggedIn) {
         console.error(
           'Warning: not signed in to MSW (no msw-token.txt). Sign in once from the MSW Agent app.'

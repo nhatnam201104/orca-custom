@@ -2,11 +2,13 @@
  * Intermediate launcher (the "double fork"): spawns the engine supervisor
  * detached, prints its pid as JSON on stdout, and exits at once.
  *
- * Why: Orca stops an ACP agent with `taskkill /pid <bridge> /t /f`, which walks
- * the live process tree by parent pid and would kill a supervisor that is a
- * direct child of the bridge, taking the shared engine down with one closed
- * chat. Once this launcher exits, the supervisor's parent is gone and no tree
- * kill aimed at the bridge can reach it.
+ * Why: Orca stops an ACP agent with `taskkill /pid <bridge> /t /f` on Windows,
+ * which walks the live process tree by parent pid and would kill a supervisor
+ * that is a direct child of the bridge, taking the shared engine down with one
+ * closed chat. Once this launcher exits, the supervisor's parent is gone and no
+ * tree kill aimed at the bridge can reach it. On POSIX `detached: true` also
+ * puts the supervisor in its own session (setsid), so a signal sent to the
+ * bridge's process group does not reach it either.
  *
  * usage: node engine-launcher.mjs <supervisor-script> <log-file>
  */

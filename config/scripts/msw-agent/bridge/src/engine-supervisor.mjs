@@ -1,6 +1,6 @@
 /**
  * Headless MSW engine supervisor: does what the MSW desktop app does at boot,
- * minus the window. Run it with MSW's bundled node.exe, detached, with stdout
+ * minus the window. Run it with MSW's bundled node, detached, with stdout
  * redirected to a log file (see engine-manager.mjs). Never run it on a stdio
  * pipe that carries a protocol: the MSW launcher prints banners to stdout.
  *
@@ -25,10 +25,10 @@ import {
   writeJsonAtomic
 } from './state-files.mjs'
 import {
-  AGENT_SERVER_READY_TIMEOUT_MS,
   GATEWAY_PIN_INTERVAL_MS,
   STOP_POLL_INTERVAL_MS,
-  SUPERVISOR_OWNER
+  SUPERVISOR_OWNER,
+  engineReadyTimeoutMs
 } from './engine-supervisor-constants.mjs'
 
 const log = (msg) => console.log(`[${new Date().toISOString()}] [msw-orca] ${msg}`)
@@ -64,7 +64,7 @@ async function startEngine(install) {
     isPublic: false,
     marsWebBridge: false,
     skipNpmCheck: true,
-    agentServerReadyTimeoutMs: AGENT_SERVER_READY_TIMEOUT_MS,
+    agentServerReadyTimeoutMs: engineReadyTimeoutMs(),
     // MSW has already stopped every service when it calls this.
     onStackFailure: (err) => {
       engineMayBeRunning = false
@@ -135,6 +135,12 @@ async function run() {
   writeState(install, 'starting')
   startStopWatcher(install)
   log(`starting MSW ${install.version} engine headless from ${install.resourcesDir}`)
+  if (install.pythonRuntimeDir === null) {
+    log('no bundled Python runtime: MSW runs Python through uv, downloading it on the first start')
+  }
+  for (const warning of install.warnings) {
+    log(`warning: ${warning}`)
+  }
 
   try {
     await startEngine(install)

@@ -1,46 +1,40 @@
 #!/usr/bin/env node
 /**
- * Install the `msw-acp` shim where Orca looks for it (CONTRACT.md §1):
- * %USERPROFILE%\.msw-orca\bin\msw-acp.cmd, with absolute paths to MSW's
- * bundled node.exe and this checkout's bridge entry point.
+ * Install the `msw-acp` shim where Orca looks for it (CONTRACT.md §1), with
+ * absolute paths to MSW's bundled Node.js and this checkout's bridge entry point:
+ *
+ *   Windows  %USERPROFILE%\.msw-orca\bin\msw-acp.cmd
+ *   Linux    ~/.msw-orca/bin/msw-acp (and msw-engine), executable sh scripts
  *
  *   node scripts/install-shim.mjs [--force]
  *
  * An existing shim that does not point at this checkout (for example a test
  * stub) is replaced only with --force; the old file is kept as .bak.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveMswInstall } from '../src/msw-install.mjs'
+import { installShims } from '../src/shim.mjs'
 
-const entry = fileURLToPath(new URL('../src/msw-acp.mjs', import.meta.url))
-const binDir = join(homedir(), '.msw-orca', 'bin')
-const shim = join(binDir, 'msw-acp.cmd')
+const bridgeDir = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '')
 const force = process.argv.includes('--force')
 
 const install = resolveMswInstall()
-if (!install.nodeExe) {
+// Linux can run on a system Node.js (>= 20.11) when MSW ships none; Windows cannot.
+const nodeExe = install.nodeExe ?? (process.platform === 'win32' ? null : process.execPath)
+if (!nodeExe) {
   throw new Error(`MSW Agent ${install.version} has no bundled node.exe`)
 }
 
-const body = ['@echo off', `"${install.nodeExe}" "${entry}" %*`, ''].join('\r\n')
-
-if (existsSync(shim)) {
-  const current = readFileSync(shim, 'utf8')
-  if (current === body) {
-    console.log(`Already installed: ${shim}`)
-    process.exit(0)
-  }
-  if (!current.includes(entry) && !force) {
+const results = installShims({ nodeExe, bridgeDir, force })
+for (const { file, entry, status } of results) {
+  if (status === 'unchanged') {
+    console.log(`Already installed: ${file}`)
+  } else if (status === 'conflict') {
     console.error(
-      `${shim} exists and points elsewhere (a test stub?). Re-run with --force to replace it (kept as .bak).`
+      `${file} exists and points elsewhere (a test stub?). Re-run with --force to replace it (kept as .bak).`
     )
-    process.exit(1)
+    process.exitCode = 1
+  } else {
+    console.log(`Installed ${file}\n  -> ${entry}\n  node: ${nodeExe}`)
   }
-  copyFileSync(shim, `${shim}.bak`)
 }
-mkdirSync(binDir, { recursive: true })
-writeFileSync(shim, body, 'utf8')
-console.log(`Installed ${shim}\n  -> ${entry}\n  node: ${install.nodeExe}`)

@@ -8,10 +8,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { buildEngineEnv, hasLoginToken, resolveMswInstall } from './msw-install.mjs'
 import { EngineState, probeEngine } from './engine-client.mjs'
-import {
-  AGENT_SERVER_READY_TIMEOUT_MS,
-  SUPERVISOR_COMMAND_PATTERN
-} from './engine-supervisor-constants.mjs'
+import { SUPERVISOR_COMMAND_PATTERN, engineReadyTimeoutMs } from './engine-supervisor-constants.mjs'
 import {
   findPortOwnerPids,
   isPidAlive,
@@ -34,6 +31,8 @@ const LAUNCHER_SCRIPT = join(SRC_DIR, 'engine-launcher.mjs')
 const POLL_INTERVAL_MS = 1_000
 const AUTH_FAILURE_LIMIT = 5 // consecutive 401s (~5 s) before blaming the key, not a mid-boot key rotation
 const UNHEALTHY_LIMIT = 5
+const PROGRESS_INTERVAL_MS = 30_000
+const PROGRESS_LOG_CHARS = 120
 const GRACEFUL_STOP_TIMEOUT_MS = 20_000
 const LOG_ROTATE_BYTES = 5 * 1024 * 1024
 // oxlint-disable-next-line eslint/no-control-regex -- matching the ESC byte of ANSI sequences is the point
@@ -41,7 +40,7 @@ const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
 
 const verifiedSupervisors = new Set() // pids whose command line was checked; a live pid cannot be reused
 
-/** Supervisor state, only if its pid is alive AND is really our supervisor (Windows reuses pids). */
+/** Supervisor state, only if its pid is alive AND is really our supervisor (pids get reused). */
 export async function readSupervisorState() {
   const state = readJson(paths.supervisorState())
   if (!state || !isPidAlive(state.pid)) {
@@ -133,6 +132,20 @@ function logSince(offset, maxLines = 15) {
   }
 }
 
+/** Last non-empty supervisor log line written since `offset`, shortened for a progress message. */
+function lastLogLine(offset) {
+  const line = logSince(offset, 1)
+  return line.length > PROGRESS_LOG_CHARS ? `${line.slice(0, PROGRESS_LOG_CHARS)}…` : line
+}
+
+/** Start message; names the Python download when this install bundles no Python. */
+function startingMessage(install) {
+  const base = `Starting MSW ${install.version} engine (headless)…`
+  return install.pythonRuntimeDir === null
+    ? `${base} The first run downloads Python through uv and can take several minutes.`
+    : base
+}
+
 const authFailedError = () =>
   new Error(
     'The MSW engine rejected the local session key (~/.msw-agent-v2/agent-canvas/api-key.txt). Restart the engine so both use the same key.'
@@ -157,19 +170,25 @@ const defaultDeps = {
  * instead of waited on. Resolves to { attached, started, loggedIn, mswVersion }.
  */
 export async function ensureEngine({
-  timeoutMs = AGENT_SERVER_READY_TIMEOUT_MS,
+  timeoutMs = engineReadyTimeoutMs(),
   onStatus = () => {},
   deps: overrides = {}
 } = {}) {
   const deps = { ...defaultDeps, ...overrides }
   const install = deps.resolveInstall()
-  const base = { loggedIn: deps.loggedIn(), mswVersion: install.version }
+  const warnings = install.warnings ?? []
+  const base = {
+    loggedIn: deps.loggedIn(),
+    mswVersion: install.version,
+    ...(warnings.length > 0 ? { warnings: [...warnings] } : {}) // absent when clean: result shape unchanged
+  }
   const deadline = deps.now() + timeoutMs
   let ours = null // { pid, logOffset } of the supervisor this call started
   let lock = null // start lock; handed to our supervisor once spawned
   let authFailures = 0
   let unhealthy = 0
   let announced = ''
+  let lastProgressAt = deps.now()
   const say = (msg) => msg !== announced && onStatus((announced = msg))
 
   try {
@@ -212,8 +231,9 @@ export async function ensureEngine({
           (await deps.probe()).state === EngineState.DOWN &&
           !(await deps.readSupervisor())
         ) {
-          say(`Starting MSW ${install.version} engine (headless)…`)
+          say(startingMessage(install))
           ours = await deps.spawnSupervisor(install)
+          lastProgressAt = deps.now()
           lock.transferTo(ours.pid)
           continue
         }
@@ -222,6 +242,11 @@ export async function ensureEngine({
       }
       if (!ours) {
         say('Waiting for the MSW engine another client is starting…')
+      } else if (deps.now() - lastProgressAt >= PROGRESS_INTERVAL_MS) {
+        lastProgressAt = deps.now()
+        const elapsed = Math.round((timeoutMs - (deadline - lastProgressAt)) / 1000)
+        const last = lastLogLine(ours.logOffset)
+        say(`Still starting the MSW engine (${elapsed} s)…${last ? ` ${last}` : ''}`)
       }
       await deps.sleep(POLL_INTERVAL_MS)
     }
@@ -236,6 +261,8 @@ export async function engineStatus() {
   const supervisor = await readSupervisorState()
   return {
     mswVersion: install.version,
+    warnings: [...install.warnings],
+    pythonRuntime: install.pythonRuntimeDir ?? 'uv (downloads Python on the first start)',
     engine: probe.state,
     httpStatus: probe.status,
     managedByOrcaBridge: Boolean(supervisor),

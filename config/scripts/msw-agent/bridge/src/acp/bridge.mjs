@@ -26,6 +26,10 @@ export const MODES = Object.freeze([
   { id: 'full', name: 'Full access', description: 'Never ask' }
 ])
 
+/** Windows and macOS file systems ignore case; Linux does not. */
+const isSamePath = (a, b, platform = process.platform) =>
+  platform === 'linux' ? a === b : a.toLowerCase() === b.toLowerCase()
+
 /** Errors the SDK turns into JSON-RPC errors with these codes. */
 export class BridgeError extends Error {
   constructor(code, message, data) {
@@ -163,7 +167,7 @@ export function createBridge({
 
     initialize() {
       const home = env.MSW_AGENT_HOME?.trim()
-      if (home && resolve(home).toLowerCase() !== resolve(mswStateDir(homedir())).toLowerCase()) {
+      if (home && !isSamePath(resolve(home), resolve(mswStateDir(homedir())))) {
         throw new BridgeError(
           -32603,
           `MSW_AGENT_HOME must be ${mswStateDir(homedir())} (MSW does not support another home yet).`
