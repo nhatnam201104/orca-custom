@@ -1,43 +1,24 @@
-import { useMemo, useState } from 'react'
-import { useTranslate } from '@/i18n/use-translate'
+import { useMemo } from 'react'
 import { useNow } from '@/lib/window-activity/use-now'
 import type { Bot } from '../../../../../shared/bot-types'
-import { botNodeId } from '../../../../../shared/bots/orchestration-graph-model'
 import { useBotChatTree } from '../use-bot-chat-tree'
-import {
-  buildBotChatTreeOrchestrationGraph,
-  buildDefaultBotSubNodes
-} from './orchestration-canvas-presentation'
-import { OrchestrationCanvas } from './OrchestrationCanvas'
+import { BotOrchestrationCanvas } from './BotOrchestrationCanvas'
+import { buildBotChatTreeOrchestrationGraph } from './orchestration-canvas-presentation'
 
 export default function BotOrchestrationTab({ bot }: { bot: Bot }): React.JSX.Element {
-  const t = useTranslate()
   const tree = useBotChatTree(bot)
   const now = useNow(15_000)
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
-
+  const { id, name, agent } = bot
   const graph = useMemo(
-    () => buildBotChatTreeOrchestrationGraph(bot, tree.chats),
-    [bot, tree.chats]
-  )
-
-  const botSubs = useMemo(
-    () => new Map([[botNodeId(bot.id), buildDefaultBotSubNodes(bot.id, bot.agent, null, t)]]),
-    [bot.id, bot.agent, t]
-  )
-
-  const botSubtitles = useMemo(
-    () => new Map([[botNodeId(bot.id), t('bots.orchestration.botLeadSub', 'bot lead')]]),
-    [bot.id, t]
+    () => buildBotChatTreeOrchestrationGraph({ id, name, agent }, tree.chats),
+    [id, name, agent, tree.chats]
   )
 
   return (
-    <OrchestrationCanvas
+    <BotOrchestrationCanvas
+      bot={bot}
       graph={graph}
-      botSubs={botSubs}
-      botSubtitles={botSubtitles}
-      selectedNodeId={selectedNodeId}
-      onSelectNode={setSelectedNodeId}
+      chats={tree.chats}
       now={now}
       className="min-h-0 flex-1"
     />

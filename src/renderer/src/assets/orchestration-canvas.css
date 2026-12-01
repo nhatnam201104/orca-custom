@@ -521,11 +521,92 @@
   outline-offset: 2px;
 }
 
+.orchestration-drawer-host {
+  animation: orchestration-drawer-in 180ms ease;
+}
+
+@keyframes orchestration-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+
+.orchestration-drawer-question {
+  background: var(--orchestration-warn);
+  color: var(--orchestration-warn-ink);
+}
+
+.orchestration-drawer-phase-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  font-size: var(--text-3xs);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--orchestration-dot-ink);
+  border: 1px solid var(--orchestration-box-border);
+}
+
+.orchestration-drawer-phase-mark[data-state='done'] {
+  background: var(--orchestration-ok);
+  border-color: transparent;
+}
+
+.orchestration-drawer-phase-mark[data-state='cur'] {
+  background: var(--orchestration-accent-fill);
+  border-color: transparent;
+  color: var(--theme-accent-foreground);
+}
+
+.orchestration-drawer-phase-mark[data-state='gate'] {
+  background: var(--orchestration-warn);
+  border-color: transparent;
+  color: var(--orchestration-warn-ink);
+}
+
+.orchestration-drawer-phase[data-state='todo'] {
+  color: var(--muted-foreground);
+}
+
+.orchestration-drawer-phase[data-state='cur'] {
+  font-weight: 600;
+}
+
+.orchestration-drawer-phase[data-state='gate'] {
+  color: var(--orchestration-warn-text);
+  font-weight: 600;
+}
+
+.orchestration-drawer-timeline {
+  margin-left: 4px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+}
+
+.orchestration-drawer-timeline li {
+  position: relative;
+}
+
+.orchestration-drawer-timeline li::before {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--muted-foreground);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .orchestration-status-dot[data-status='working']::after,
   .orchestration-phase-step[data-seg='cur'],
   .orchestration-phase-step[data-seg='gate'],
-  .orchestration-edge[data-kind='live'] {
+  .orchestration-edge[data-kind='live'],
+  .orchestration-drawer-host {
     animation: none;
   }
 }

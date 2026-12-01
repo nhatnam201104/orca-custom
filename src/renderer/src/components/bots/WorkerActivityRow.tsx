@@ -82,19 +82,21 @@ function Elapsed({
   )
 }
 
-function Detail({
+export function Detail({
   label,
   value,
-  wrap
+  wrap,
+  className
 }: {
   label: string
-  value: string
+  value: React.ReactNode
   wrap?: boolean
+  className?: string
 }): React.JSX.Element {
   return (
     <>
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className={cn('min-w-0', wrap ? 'break-words' : 'truncate')}>{value}</dd>
+      <dd className={cn('min-w-0', wrap ? 'break-words' : 'truncate', className)}>{value}</dd>
     </>
   )
 }

@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest'
 import type { BotChatTreeChat, BotChatTreeWorker } from '../../../../../shared/bots/bot-chat-tree'
 import {
   botChatTreeToOrchestrationInput,
+  buildBotChatTreeOrchestrationGraph,
+  chatTreeWorkerAttempts,
+  chatTreeWorkerForNode,
   collectChatTreeWorkerChain,
   indexChatTreeWorkers
 } from './orchestration-bot-tree-adapter'
 
 const NOW = 1_764_600_000_000
-const BOT = { id: 'bot-1', name: 'Lead Bot', agent: 'claude' }
+const BOT = { id: 'bot-1', name: 'Lead Bot', agent: 'claude' } as const
 
 function worker(overrides: Partial<BotChatTreeWorker> = {}): BotChatTreeWorker {
   return {
@@ -213,5 +216,80 @@ describe('collectChatTreeWorkerChain', () => {
     const b = worker({ key: 'worker:b', dispatchId: 'b', followUpOf: 'a' })
     const cyclic = indexChatTreeWorkers([chat([a, b])])
     expect(collectChatTreeWorkerChain(cyclic, 'b').map((row) => row.dispatchId)).toEqual(['a', 'b'])
+  })
+})
+
+describe('chatTreeWorkerForNode', () => {
+  it('acts on the chain tip when the tree lists it, else on its root, and on nothing it lacks', () => {
+    const root = worker({ dispatchId: 'd1', state: 'done', settledAt: NOW })
+    const tip = worker({ key: 'worker:d2', dispatchId: 'd2', followUpOf: 'd1' })
+    const index = indexChatTreeWorkers([chat([tip], [root])])
+    const graph = buildBotChatTreeOrchestrationGraph(BOT, [chat([tip], [root])])
+    const node = graph.nodes.find((candidate) => candidate.dispatchId === 'd1')
+
+    expect(node).toMatchObject({ dispatchId: 'd1', latestDispatchId: 'd2' })
+    expect(chatTreeWorkerForNode(index, node ?? graph.nodes[0])).toBe(tip)
+    expect(chatTreeWorkerForNode(index, { dispatchId: 'd1', latestDispatchId: null })).toBe(root)
+    expect(
+      chatTreeWorkerForNode(index, { dispatchId: 'd7', latestDispatchId: 'd7' })
+    ).toBeUndefined()
+  })
+})
+
+describe('chatTreeWorkerAttempts', () => {
+  it("carries each attempt's own times and never dates a settle the host left undated", () => {
+    expect(
+      chatTreeWorkerAttempts([
+        worker({
+          state: 'failed',
+          startedAt: NOW - 500_000,
+          settledUndated: true,
+          settledAt: NOW - 400_000,
+          summary: 'exit 1'
+        }),
+        worker({
+          key: 'worker:d2',
+          dispatchId: 'd2',
+          retryOf: 'd1',
+          startedAt: NOW - 300_000,
+          lastActivityAt: NOW - 1000,
+          progressNote: 'Running tests'
+        }),
+        worker({
+          key: 'worker:d3',
+          dispatchId: 'd3',
+          followUpOf: 'd2',
+          state: 'done',
+          startedAt: NOW - 200_000,
+          settledAt: NOW - 20_000,
+          summary: 'All tests green'
+        })
+      ])
+    ).toEqual([
+      {
+        relation: 'start',
+        state: 'failed',
+        startedAt: NOW - 500_000,
+        settledAt: null,
+        lastActivityAt: NOW - 30_000,
+        summary: 'exit 1'
+      },
+      {
+        relation: 'retry',
+        state: 'working',
+        startedAt: NOW - 300_000,
+        settledAt: null,
+        lastActivityAt: NOW - 1000,
+        summary: null
+      },
+      {
+        relation: 'follow-up',
+        state: 'completed',
+        startedAt: NOW - 200_000,
+        settledAt: NOW - 20_000,
+        lastActivityAt: NOW - 30_000,
+        summary: 'All tests green'
+      }
+    ])
   })
 })

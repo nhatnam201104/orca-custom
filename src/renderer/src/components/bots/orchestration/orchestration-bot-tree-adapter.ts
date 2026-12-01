@@ -5,10 +5,12 @@ import {
   chatNodeId,
   type OrchestrationGraph,
   type OrchestrationGraphInput,
+  type OrchestrationGraphNode,
   type OrchestrationGraphRow,
   type OrchestrationGraphRowState
 } from '../../../../../shared/bots/orchestration-graph-model'
 import { emptyChatNodeId } from '../../../../../shared/bots/orchestration-graph-types'
+import type { OrchestrationDrawerAttempt } from './orchestration-node-drawer-model'
 
 function mapChatWorkerState(state: BotChatTreeWorker['state']): OrchestrationGraphRowState {
   switch (state) {
@@ -112,6 +114,29 @@ export function collectChatTreeWorkerChain(
     id = row.followUpOf ?? row.retryOf ?? null
   }
   return chain.toReversed()
+}
+
+export function chatTreeWorkerForNode(
+  index: ReadonlyMap<string, BotChatTreeWorker>,
+  node: Pick<OrchestrationGraphNode, 'dispatchId' | 'latestDispatchId'>
+): BotChatTreeWorker | undefined {
+  return (
+    (node.latestDispatchId ? index.get(node.latestDispatchId) : undefined) ??
+    (node.dispatchId ? index.get(node.dispatchId) : undefined)
+  )
+}
+
+export function chatTreeWorkerAttempts(
+  chain: readonly BotChatTreeWorker[]
+): OrchestrationDrawerAttempt[] {
+  return chain.map((worker, position) => ({
+    relation: position === 0 ? 'start' : worker.retryOf != null ? 'retry' : 'follow-up',
+    state: mapChatWorkerState(worker.state),
+    startedAt: worker.startedAt,
+    settledAt: worker.settledUndated ? null : (worker.settledAt ?? null),
+    lastActivityAt: worker.lastActivityAt,
+    summary: worker.summary ?? null
+  }))
 }
 
 export function applyBotChatTreeLiveState(
