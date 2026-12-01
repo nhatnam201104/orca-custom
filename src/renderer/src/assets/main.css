@@ -4,11 +4,13 @@
 @import 'tw-animate-css';
 @import '@xterm/xterm/css/xterm.css';
 @import 'katex/dist/katex.min.css';
+@import '@xyflow/react/dist/style.css';
 @import './rich-markdown-editor.css';
 @import './markdown-preview.css';
 @import './terminal.css';
 @import './mobile-page.css';
 @import './text-shimmer.css';
+@import './orchestration-canvas.css';
 @import '../../../shared/styles/scrollbar-sleek.css';
 
 @font-face {
@@ -587,6 +589,20 @@
   --git-decoration-untracked: #007100;
   --git-decoration-copied: #007acc;
   --git-decoration-ignored: #737373;
+  --orchestration-box-border: color-mix(in srgb, var(--foreground) 22%, var(--border));
+  --orchestration-edge: color-mix(in srgb, var(--muted-foreground) 72%, transparent);
+  --orchestration-accent: var(--text-link, var(--callout-note));
+  --orchestration-accent-fill: var(--theme-accent-fill, var(--text-link, var(--callout-note)));
+  --orchestration-ok: #16a34a;
+  --orchestration-warn: #eab308;
+  --orchestration-dot-ink: #ffffff;
+  --orchestration-warn-ink: #1a1a1a;
+  --orchestration-rev: var(--ai-action-accent);
+  --orchestration-fam-claude: #d97757;
+  --orchestration-fam-glm: #3b82f6;
+  --orchestration-fam-gemini: #8b5cf6;
+  --orchestration-todo: color-mix(in srgb, var(--foreground) 14%, transparent);
+  --orchestration-grid: color-mix(in srgb, var(--muted-foreground) 24%, transparent);
   --diff-added: var(--git-decoration-added);
   --diff-removed: var(--git-decoration-deleted);
   --diff-added-background: color-mix(in srgb, var(--diff-added) 13%, transparent);
@@ -627,6 +643,20 @@
   --git-decoration-untracked: #73c991;
   --git-decoration-copied: #73c991;
   --git-decoration-ignored: #808080;
+  --orchestration-box-border: color-mix(in srgb, var(--foreground) 26%, var(--border));
+  --orchestration-edge: color-mix(in srgb, var(--muted-foreground) 72%, transparent);
+  --orchestration-accent: var(--text-link, var(--callout-note));
+  --orchestration-accent-fill: var(--theme-accent-fill, var(--text-link, var(--callout-note)));
+  --orchestration-ok: #22c55e;
+  --orchestration-warn: #f5b301;
+  --orchestration-dot-ink: #ffffff;
+  --orchestration-warn-ink: #1a1a1a;
+  --orchestration-rev: var(--ai-action-accent);
+  --orchestration-fam-claude: #d97757;
+  --orchestration-fam-glm: #3b82f6;
+  --orchestration-fam-gemini: #8b5cf6;
+  --orchestration-todo: color-mix(in srgb, var(--foreground) 20%, transparent);
+  --orchestration-grid: color-mix(in srgb, var(--muted-foreground) 26%, transparent);
   --diff-added: var(--git-decoration-added);
   --diff-removed: var(--git-decoration-deleted);
   --diff-added-background: color-mix(in srgb, var(--diff-added) 16%, transparent);

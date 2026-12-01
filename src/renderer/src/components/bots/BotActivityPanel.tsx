@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react'
+import React, { Suspense, useMemo, useState } from 'react'
+import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
+import { cn } from '@/lib/class-names'
 import { useAppStore } from '@/store'
 import { botRefKey } from '@/lib/bot-hosts'
 import { useBotHostOffline } from '@/lib/bot-host-views'
@@ -45,6 +47,58 @@ import { useBotItemWalk } from './items/use-bot-item-walk'
 import { useBotItemBackFocus } from './items/use-bot-item-back-focus'
 import { useBotItemsShownList } from './items/use-bot-items-shown-list'
 import { useRightSidebarGutterResize } from '@/components/right-sidebar/layout/right-sidebar-gutter-resize'
+
+const BotOrchestrationTab = lazy(() => import('./orchestration/BotOrchestrationTab'))
+
+type BotActivityView = 'list' | 'orchestration'
+
+function BotActivityViewToggle({
+  view,
+  onChange
+}: {
+  view: BotActivityView
+  onChange: (next: BotActivityView) => void
+}): React.JSX.Element {
+  const t = useTranslate()
+  return (
+    <div className="px-2 pt-1">
+      <div
+        role="tablist"
+        aria-label={t('bots.activity.viewMode', 'Chế độ xem')}
+        className="inline-flex items-center gap-0.5 rounded-md border border-border bg-muted p-0.5 text-xs"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === 'list'}
+          onClick={() => onChange('list')}
+          className={cn(
+            'cursor-pointer rounded-sm px-2 py-0.5 font-medium transition-colors',
+            view === 'list'
+              ? 'bg-card text-foreground shadow-xs'
+              : 'text-muted-foreground hover:text-foreground'
+          )}
+        >
+          {t('bots.activity.viewList', 'Danh sách')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === 'orchestration'}
+          onClick={() => onChange('orchestration')}
+          className={cn(
+            'cursor-pointer rounded-sm px-2 py-0.5 font-medium transition-colors',
+            view === 'orchestration'
+              ? 'bg-card text-foreground shadow-xs'
+              : 'text-muted-foreground hover:text-foreground'
+          )}
+        >
+          {t('bots.orchestration.title', 'Điều phối')}
+        </button>
+      </div>
+    </div>
+  )
+}
 
 /** Focus after the panel shows Activity again: the gear that opened settings. */
 function focusGearAfterClose(panel: HTMLElement | null): void {
@@ -116,6 +170,7 @@ function BotActivityTab({ bot }: { bot: Bot }): React.JSX.Element {
   const read = items.read
   const seenAtOpen = useBotItemsSeenMark(bot, read, items.landed)
   const [filter, setFilterState] = useState<BotItemFilter>(BOT_ITEM_NO_FILTER)
+  const [view, setView] = useState<BotActivityView>('list')
   // The row Back returns focus to; another filter shows other rows.
   const [returnTo, setReturnTo] = useState<string | null>(null)
   const setFilter = (next: BotItemFilter): void => {
@@ -196,6 +251,28 @@ function BotActivityTab({ bot }: { bot: Bot }): React.JSX.Element {
       />
     )
   }
+  if (view === 'orchestration') {
+    return (
+      <div
+        data-bot-home-panel=""
+        tabIndex={-1}
+        className="@container relative flex min-h-0 flex-1 flex-col gap-2 pl-3.5 pr-2 py-3 outline-none"
+        {...gutterResize}
+      >
+        <BotPanelHeader
+          bot={bot}
+          now={{ needsYou, working: now.working }}
+          quiet={quiet}
+          picture={picture}
+          offline={offline}
+        />
+        <BotActivityViewToggle view={view} onChange={setView} />
+        <Suspense fallback={<div className="min-h-0 flex-1" />}>
+          <BotOrchestrationTab bot={bot} />
+        </Suspense>
+      </div>
+    )
+  }
   return (
     <div
       data-bot-items-scroller=""
@@ -221,6 +298,7 @@ function BotActivityTab({ bot }: { bot: Bot }): React.JSX.Element {
             ) : null
           }
         />
+        <BotActivityViewToggle view={view} onChange={setView} />
       </BotPanelStickyHeader>
       <fieldset disabled={offline} className={`contents ${BOT_PANEL_STICKY_HEADER_CLEARANCE}`}>
         {read ? <BotItemsFilterChips filter={filter} onFilter={setFilter} /> : null}

@@ -28324,7 +28324,9 @@
       "needsYou": "Needs you",
       "askedCoordinator": "Asked {{name}} a question",
       "waitsOnBackground": "Waiting on its background task",
-      "chat": "Chat"
+      "chat": "Chat",
+      "viewMode": "Chế độ xem",
+      "viewList": "Danh sách"
     },
     "workspaces": {
       "showMore": "Show {{count}} more",
@@ -31170,6 +31172,72 @@
         "expired": "The sign-in expired. Try again.",
         "couldNotSignIn": "Couldn’t sign in. Try again."
       }
+    },
+    "orchestration": {
+      "title": "Điều phối",
+      "botLeadSub": "bot lead",
+      "phase": {
+        "idea": "Ý tưởng",
+        "spec": "Spec",
+        "approve": "Duyệt",
+        "code": "Code",
+        "review": "Review",
+        "rebase": "Rebase",
+        "pr": "PR"
+      },
+      "status": {
+        "working": "đang chạy",
+        "completed": "xong",
+        "failed": "lỗi",
+        "stopped": "đã dừng",
+        "asking": "chờ bạn trả lời",
+        "pass": "PASS",
+        "fail": "FAIL",
+        "unverifiable": "không rõ",
+        "idle": "nhàn"
+      },
+      "time": {
+        "seconds": "{{count}} giây",
+        "minutes": "{{count}} phút",
+        "hours": "{{count}} giờ",
+        "days": "{{count}} ngày"
+      },
+      "port": {
+        "model": "Model",
+        "memory": "Memory",
+        "skill": "Skill"
+      },
+      "skill": {
+        "default": "skills"
+      },
+      "zoomIn": "Phóng to",
+      "zoomOut": "Thu nhỏ",
+      "fitView": "Vừa khung",
+      "legend": {
+        "delegate": "giao việc",
+        "running": "đang chạy",
+        "review": "review",
+        "sub": "model · memory · skill"
+      },
+      "filter": {
+        "all": "Tất cả",
+        "running": "Đang chạy",
+        "attention": "Cần chú ý"
+      },
+      "stats": {
+        "working": "đang chạy",
+        "asking": "chờ bạn",
+        "failed": "lỗi",
+        "completed": "xong"
+      },
+      "phaseGateNote": "chờ bạn duyệt",
+      "unfoldBranch": "Mở nhánh",
+      "foldBranch": "Gập nhánh",
+      "ownerName": "Bạn",
+      "unknownParentTitle": "Không rõ người giao",
+      "ownerSub": "owner",
+      "chatSub": "chat",
+      "unknownParentSub": "worker cũ / chat đã /clear"
     }
   },
   "plugins": {
