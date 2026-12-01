@@ -464,4 +464,165 @@ describe('buildOrchestrationGraph chains, cycles, and session resolution', () =>
     expect(botNodeId('b1')).toBe('bot:b1')
     expect(OWNER_NODE_ID).toBe('owner')
   })
+
+  it('uses the creator member createdAt for collapsed chains and prioritizes known chat sessions over session index', () => {
+    const graphA = buildOrchestrationGraph({
+      bots: [makeBot()],
+      chats: [makeChat({ id: 'chat-1' })],
+      rows: [
+        makeRow({
+          dispatchId: 'p-coord',
+          creatorSessionId: 'chat-1',
+          assigneeSessionId: 'sess-coord',
+          state: 'working',
+          createdAt: 200,
+          lastActivityAt: 400
+        }),
+        makeRow({
+          dispatchId: 'c-null-root',
+          creatorDispatchId: null,
+          creatorSessionId: null,
+          state: 'failed',
+          createdAt: 100,
+          lastActivityAt: 110
+        }),
+        makeRow({
+          dispatchId: 'c-sess-retry',
+          retryOf: 'c-null-root',
+          creatorDispatchId: null,
+          creatorSessionId: 'sess-coord',
+          state: 'working',
+          createdAt: 300,
+          lastActivityAt: 350
+        })
+      ]
+    })
+    expect(graphA.nodes.find((n) => n.id === dispatchNodeId('c-null-root'))?.parentId).toBe(
+      dispatchNodeId('p-coord')
+    )
+
+    const graphB = buildOrchestrationGraph({
+      bots: [makeBot()],
+      chats: [makeChat({ id: 'chat-1' })],
+      rows: [
+        makeRow({
+          dispatchId: 'w-parent',
+          creatorSessionId: 'chat-1',
+          assigneeSessionId: 'sess-p',
+          state: 'working',
+          createdAt: 1000,
+          lastActivityAt: 1100
+        }),
+        makeRow({
+          dispatchId: 'w-child',
+          creatorSessionId: 'sess-p',
+          assigneeSessionId: 'chat-1',
+          state: 'working',
+          createdAt: 1000,
+          lastActivityAt: 1050
+        })
+      ]
+    })
+    const byIdB = new Map(graphB.nodes.map((n) => [n.id, n]))
+    expect(byIdB.get(dispatchNodeId('w-parent'))?.parentId).toBe(chatNodeId('chat-1'))
+    expect(byIdB.get(dispatchNodeId('w-child'))?.parentId).toBe(dispatchNodeId('w-parent'))
+  })
+
+  it('picks the most recently created leaf across branching retries without bleeding fields from dead sibling branches', () => {
+    const graph = buildOrchestrationGraph({
+      bots: [makeBot()],
+      chats: [makeChat({ id: 'chat-1' })],
+      rows: [
+        makeRow({
+          dispatchId: 'r0',
+          creatorSessionId: 'chat-1',
+          state: 'failed',
+          createdAt: 100,
+          lastActivityAt: 150,
+          phase: 'spec'
+        }),
+        makeRow({
+          dispatchId: 'bA-1',
+          retryOf: 'r0',
+          creatorSessionId: 'chat-1',
+          state: 'failed',
+          createdAt: 200,
+          lastActivityAt: 250,
+          phase: 'code'
+        }),
+        makeRow({
+          dispatchId: 'bA-2',
+          retryOf: 'bA-1',
+          creatorSessionId: 'chat-1',
+          state: 'failed',
+          createdAt: 300,
+          lastActivityAt: 350,
+          phase: 'review',
+          prUrl: 'https://example/pr/abandoned-branch-a'
+        }),
+        makeRow({
+          dispatchId: 'bB-1',
+          retryOf: 'r0',
+          creatorSessionId: 'chat-1',
+          state: 'working',
+          createdAt: 500,
+          lastActivityAt: 600,
+          phase: 'code',
+          prUrl: null
+        })
+      ]
+    })
+    const node = graph.nodes.find((n) => n.id === dispatchNodeId('r0'))
+    expect(node?.attempts).toBe(4)
+    expect(node?.latestDispatchId).toBe('bB-1')
+    expect(node?.status).toBe('working')
+    expect(node?.phase).toBe('code')
+    expect(node?.prUrl).toBeNull()
+    expect(node?.aggregates.running).toBe(1)
+    expect(node?.aggregates.attention).toBe(0)
+  })
+
+  it('handles 50k persistent-session rows under 500ms', () => {
+    const rows: OrchestrationGraphRow[] = []
+    for (let i = 0; i < 15_000; i += 1) {
+      rows.push(
+        makeRow({
+          dispatchId: `sp_${i}`,
+          creatorSessionId: 'c1',
+          assigneeSessionId: 'sess-daemon',
+          state: i === 14_999 ? 'working' : 'completed',
+          createdAt: i * 2 + 1,
+          lastActivityAt: i * 2 + 2
+        }),
+        makeRow({
+          dispatchId: `sc_${i}`,
+          creatorDispatchId: null,
+          creatorSessionId: 'sess-daemon',
+          state: 'completed',
+          createdAt: i * 2 + 2,
+          lastActivityAt: i * 2 + 2
+        })
+      )
+    }
+    for (let i = 0; i < 20_000; i += 1) {
+      rows.push(
+        makeRow({
+          dispatchId: `m_${i}`,
+          creatorSessionId: 'c1',
+          state: 'completed',
+          createdAt: 100_000 + i,
+          lastActivityAt: 100_000 + i
+        })
+      )
+    }
+    const t0 = performance.now()
+    const graph = buildOrchestrationGraph({
+      bots: [makeBot({ id: 'b1' })],
+      chats: [makeChat({ id: 'c1', botId: 'b1' })],
+      rows
+    })
+    const elapsed = performance.now() - t0
+    expect(graph.nodes.length).toBe(50_003)
+    expect(elapsed).toBeLessThan(500)
+  })
 })

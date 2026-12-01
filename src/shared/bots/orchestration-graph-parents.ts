@@ -1,5 +1,6 @@
 import { compareText, type ChainSummary } from './orchestration-graph-rows'
-import { createdAtOf, finiteTimestamp, isLiveRowState } from './orchestration-graph-status'
+import { pickSessionParent, type SessionSearchIndex } from './orchestration-graph-session-index'
+import { createdAtOf } from './orchestration-graph-status'
 import {
   UNKNOWN_PARENT_NODE_ID,
   type OrchestrationGraphEdgeKind,
@@ -32,67 +33,9 @@ export type DraftNode = {
   reviewVerdict: OrchestrationReviewVerdict | null
 }
 
-export type SessionDispatchCandidate = {
-  nodeId: string
-  createdAt: number
-  lastActivityAt: number
-  live: boolean
-}
-
 export type ParentOverride = {
   parentId: string
   edgeKind: OrchestrationGraphEdgeKind
-}
-
-export function buildSessionDispatchIndex(
-  chains: readonly ChainSummary[]
-): Map<string, SessionDispatchCandidate[]> {
-  const index = new Map<string, SessionDispatchCandidate[]>()
-  for (const chain of chains) {
-    if (chain.brokenCycle) {
-      continue
-    }
-    for (const member of chain.members) {
-      if (!member.assigneeSessionId || member.assigneeSessionId === member.creatorSessionId) {
-        continue
-      }
-      const entry: SessionDispatchCandidate = {
-        nodeId: chain.nodeId,
-        createdAt: createdAtOf(member),
-        lastActivityAt: finiteTimestamp(member.lastActivityAt),
-        live: isLiveRowState(member.state)
-      }
-      const list = index.get(member.assigneeSessionId)
-      if (list) {
-        list.push(entry)
-      } else {
-        index.set(member.assigneeSessionId, [entry])
-      }
-    }
-  }
-  return index
-}
-
-function pickSessionParent(
-  candidates: readonly SessionDispatchCandidate[],
-  selfNodeId: string,
-  childCreatedAt: number
-): SessionDispatchCandidate | null {
-  const eligible = candidates.filter(
-    (candidate) => candidate.nodeId !== selfNodeId && candidate.createdAt <= childCreatedAt
-  )
-  if (eligible.length === 0) {
-    return null
-  }
-  const byRecency = (a: SessionDispatchCandidate, b: SessionDispatchCandidate): number =>
-    b.createdAt - a.createdAt ||
-    b.lastActivityAt - a.lastActivityAt ||
-    compareText(b.nodeId, a.nodeId)
-  const liveAtCreated = eligible.filter(
-    (candidate) => candidate.live || candidate.lastActivityAt >= childCreatedAt
-  )
-  const pool = liveAtCreated.length > 0 ? liveAtCreated : eligible
-  return [...pool].sort(byRecency)[0] ?? null
 }
 
 function resolveDispatchRef(
@@ -114,15 +57,14 @@ function resolveDispatchRef(
   return resolved
 }
 
-function resolveChainMemberRefParent(
+export function resolveDirectRefParent(
   chain: ChainSummary,
   chainNodeByDispatchId: ReadonlyMap<string, string>
 ): ParentOverride | null {
-  const orderedMembers = [
-    chain.root,
-    ...chain.members.filter((member) => member.dispatchId !== chain.root.dispatchId)
-  ]
-  for (const member of orderedMembers) {
+  if (chain.brokenCycle) {
+    return { parentId: UNKNOWN_PARENT_NODE_ID, edgeKind: 'delegate' }
+  }
+  for (const member of chain.orderedFromRoot) {
     const resolvedReview = resolveDispatchRef(
       member.reviewOfDispatchId,
       member.dispatchId,
@@ -133,7 +75,7 @@ function resolveChainMemberRefParent(
       return { parentId: resolvedReview, edgeKind: 'review' }
     }
   }
-  for (const member of orderedMembers) {
+  for (const member of chain.orderedFromRoot) {
     const resolvedCreator = resolveDispatchRef(
       member.creatorDispatchId,
       member.dispatchId,
@@ -149,32 +91,30 @@ function resolveChainMemberRefParent(
 
 export function resolveChainParent(
   chain: ChainSummary,
-  chainNodeByDispatchId: ReadonlyMap<string, string>,
-  sessionIndex: ReadonlyMap<string, readonly SessionDispatchCandidate[]>,
-  chatBySessionId: ReadonlyMap<string, string>
+  directRefOverride: ParentOverride | null,
+  sessionIndex: ReadonlyMap<string, SessionSearchIndex>,
+  chatBySessionId: ReadonlyMap<string, string>,
+  directRefParents: ReadonlyMap<string, string>
 ): ParentOverride {
-  if (chain.brokenCycle) {
-    return { parentId: UNKNOWN_PARENT_NODE_ID, edgeKind: 'delegate' }
+  if (directRefOverride) {
+    return directRefOverride
   }
 
-  const refParent = resolveChainMemberRefParent(chain, chainNodeByDispatchId)
-  if (refParent) {
-    return refParent
-  }
-
-  const creatorSessionId = chain.root.creatorSessionId ?? chain.latest.creatorSessionId
-  if (creatorSessionId !== null) {
-    const sessionCandidate = pickSessionParent(
-      sessionIndex.get(creatorSessionId) ?? [],
-      chain.nodeId,
-      createdAtOf(chain.root)
-    )
-    if (sessionCandidate) {
-      return { parentId: sessionCandidate.nodeId, edgeKind: 'delegate' }
-    }
+  const creatorMember = chain.orderedFromRoot.find((member) => member.creatorSessionId !== null)
+  const creatorSessionId = creatorMember?.creatorSessionId ?? null
+  if (creatorMember && creatorSessionId !== null) {
     const chatId = chatBySessionId.get(creatorSessionId)
     if (chatId !== undefined) {
       return { parentId: chatId, edgeKind: 'delegate' }
+    }
+    const sessionCandidate = pickSessionParent(
+      sessionIndex.get(creatorSessionId),
+      chain.nodeId,
+      createdAtOf(creatorMember),
+      directRefParents
+    )
+    if (sessionCandidate) {
+      return { parentId: sessionCandidate.nodeId, edgeKind: 'delegate' }
     }
   }
 

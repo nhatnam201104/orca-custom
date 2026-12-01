@@ -126,13 +126,13 @@ export const OWNER_NODE_ID = 'owner'
 export const UNKNOWN_PARENT_NODE_ID = 'group:unknown-parent'
 
 export function botNodeId(botId: string): string {
-  return `bot:${botId}`
+  return `bot:${encodeURIComponent(botId)}`
 }
 
 export function chatNodeId(chatId: string): string {
-  return `chat:${chatId}`
+  return `chat:${encodeURIComponent(chatId)}`
 }
 
 export function dispatchNodeId(dispatchId: string): string {
-  return `dispatch:${dispatchId}`
+  return `dispatch:${encodeURIComponent(dispatchId)}`
 }

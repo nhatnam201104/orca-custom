@@ -121,6 +121,55 @@ describe('buildOrchestrationGraph', () => {
     expect(graph.nodes.filter((node) => node.kind === 'chat').length).toBe(3)
   })
 
+  it('keeps node ids injective across raw ids with colons, percents, empty strings, and unicode', () => {
+    const rawIds = [
+      '',
+      'empty:b1',
+      '#empty:b1',
+      'team',
+      'team:1',
+      'team#dup:1',
+      'team%3A1',
+      'orca_session_id:50c07c6d',
+      'cà phê ☕'
+    ]
+    const botOutputs = rawIds.map((id) => botNodeId(id))
+    const chatOutputs = rawIds.map((id) => chatNodeId(id))
+    const dispatchOutputs = rawIds.map((id) => dispatchNodeId(id))
+
+    expect(new Set([...botOutputs, ...chatOutputs, ...dispatchOutputs]).size).toBe(
+      rawIds.length * 3
+    )
+
+    const graph = buildOrchestrationGraph({
+      bots: [
+        makeBot({ id: 'b1', name: 'B1' }),
+        makeBot({ id: 'team', name: 'Team Primary' }),
+        makeBot({ id: 'team', name: 'Team Duplicate' }),
+        makeBot({ id: 'team:1', name: 'Team Colon One' }),
+        makeBot({ id: 'team%3A1', name: 'Team Percent' })
+      ],
+      chats: [
+        makeChat({ id: '', botId: 'b1', title: 'Unstarted Home' }),
+        makeChat({ id: 'empty:b1', botId: 'b1', title: 'Real Colon Chat' }),
+        makeChat({ id: 'c-colon', botId: 'team:1', title: 'Colon Bot Chat' }),
+        makeChat({ id: 'cà phê ☕', botId: 'team%3A1', title: 'Unicode Chat' })
+      ],
+      rows: [
+        makeRow({ dispatchId: 'w-colon', creatorSessionId: 'empty:b1', state: 'working' }),
+        makeRow({ dispatchId: 'w-uni', creatorSessionId: 'cà phê ☕', state: 'completed' })
+      ]
+    })
+
+    const byId = new Map(graph.nodes.map((node) => [node.id, node]))
+    expect(byId.get(chatNodeId('empty:b1'))?.label).toBe('Real Colon Chat')
+    expect(byId.get(dispatchNodeId('w-colon'))?.parentId).toBe(chatNodeId('empty:b1'))
+    expect(byId.get(botNodeId('team:1'))?.label).toBe('Team Colon One')
+    expect(byId.get(chatNodeId('c-colon'))?.parentId).toBe(botNodeId('team:1'))
+    expect(byId.get(chatNodeId('cà phê ☕'))?.parentId).toBe(botNodeId('team%3A1'))
+    expect(byId.get(dispatchNodeId('w-uni'))?.parentId).toBe(chatNodeId('cà phê ☕'))
+  })
+
   it('attaches reviewer rows, clears earlier fail with later pass on same author chain, and limits attention to asking/failed/latest-completed-fail', () => {
     const bot = makeBot()
     const chat = makeChat()

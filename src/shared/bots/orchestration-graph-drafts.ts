@@ -1,10 +1,14 @@
 import {
-  buildSessionDispatchIndex,
   breakParentCycles,
   resolveChainParent,
+  resolveDirectRefParent,
   type DraftNode,
-  type SessionDispatchCandidate
+  type ParentOverride
 } from './orchestration-graph-parents'
+import {
+  buildSessionDispatchIndex,
+  type SessionSearchIndex
+} from './orchestration-graph-session-index'
 import {
   collapseChains,
   compareText,
@@ -30,7 +34,7 @@ type IndexedInputs = {
   chatBySessionId: Map<string, string>
   chains: ChainSummary[]
   chainNodeByDispatchId: Map<string, string>
-  sessionIndex: Map<string, SessionDispatchCandidate[]>
+  sessionIndex: Map<string, SessionSearchIndex>
 }
 
 function makeContainerDraft(
@@ -69,10 +73,10 @@ function allocateUniqueId(baseId: string, used: Set<string>): string {
   let candidate = baseId
   if (used.has(candidate)) {
     let suffix = 1
-    while (used.has(`${baseId}:${suffix}`)) {
+    while (used.has(`${baseId}#dup:${suffix}`)) {
       suffix += 1
     }
-    candidate = `${baseId}:${suffix}`
+    candidate = `${baseId}#dup:${suffix}`
   }
   used.add(candidate)
   return candidate
@@ -113,7 +117,8 @@ function indexChats(chats: readonly OrchestrationGraphChatInput[]): {
   const chatBySessionId = new Map<string, string>()
 
   for (const chat of sorted) {
-    const baseId = chat.id.length > 0 ? chatNodeId(chat.id) : `chat:empty:${chat.botId}`
+    const baseId =
+      chat.id.length > 0 ? chatNodeId(chat.id) : `chat:#empty:${encodeURIComponent(chat.botId)}`
     const nodeId = allocateUniqueId(baseId, used)
     chatEntries.push({ nodeId, chat })
     if (chat.id.length > 0 && !chatBySessionId.has(chat.id)) {
@@ -145,14 +150,25 @@ export function indexGraphInputs(input: OrchestrationGraphInput): IndexedInputs 
 }
 
 function buildDispatchDrafts(indexed: IndexedInputs): Map<string, DraftNode> {
+  const directOverrides = new Map<string, ParentOverride | null>()
+  const directRefParents = new Map<string, string>()
+  for (const chain of indexed.chains) {
+    const direct = resolveDirectRefParent(chain, indexed.chainNodeByDispatchId)
+    directOverrides.set(chain.nodeId, direct)
+    if (direct && direct.parentId !== UNKNOWN_PARENT_NODE_ID) {
+      directRefParents.set(chain.nodeId, direct.parentId)
+    }
+  }
+
   const dispatchNodes = new Map<string, DraftNode>()
   for (const chain of indexed.chains) {
     const isReviewer = (chain.latest.reviewOfDispatchId ?? chain.root.reviewOfDispatchId) !== null
     const { parentId, edgeKind } = resolveChainParent(
       chain,
-      indexed.chainNodeByDispatchId,
+      directOverrides.get(chain.nodeId) ?? null,
       indexed.sessionIndex,
-      indexed.chatBySessionId
+      indexed.chatBySessionId,
+      directRefParents
     )
     dispatchNodes.set(chain.nodeId, {
       id: chain.nodeId,
