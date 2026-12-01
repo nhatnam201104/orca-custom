@@ -1,4 +1,4 @@
-import { compareText, type ChainSummary } from './orchestration-graph-rows'
+import type { ChainSummary } from './orchestration-graph-rows'
 import { pickSessionParent, type SessionSearchIndex } from './orchestration-graph-session-index'
 import { createdAtOf } from './orchestration-graph-status'
 import {
@@ -127,7 +127,11 @@ export function breakParentCycles(
   const overrides = new Map<string, ParentOverride>()
   const visitState = new Map<string, 1 | 2>()
 
-  for (const id of [...dispatchNodes.keys()].sort(compareText)) {
+  for (const [id, node] of dispatchNodes) {
+    if (node.parentId === null || !dispatchNodes.has(node.parentId)) {
+      visitState.set(id, 2)
+      continue
+    }
     if (visitState.get(id) === 2) {
       continue
     }

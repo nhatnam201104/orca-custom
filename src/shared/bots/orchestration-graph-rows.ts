@@ -226,6 +226,11 @@ export function collapseChains(rows: readonly OrchestrationGraphRow[]): {
   const depthInChain = new Map<string, number>()
 
   for (const row of rows) {
+    if (row.followUpOf === null && row.retryOf === null) {
+      rootOf.set(row.dispatchId, row.dispatchId)
+      depthInChain.set(row.dispatchId, 0)
+      continue
+    }
     if (!rootOf.has(row.dispatchId) && !brokenCycleIds.has(row.dispatchId)) {
       traceChainFromRow(row, rowsById, brokenCycleIds, rootOf, depthInChain)
     }

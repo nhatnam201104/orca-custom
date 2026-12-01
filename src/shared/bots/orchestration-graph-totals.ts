@@ -125,26 +125,30 @@ export function computeSubtreeTotals(
 ): Map<string, SubtreeTotals> {
   const activeFailReviews = findActiveFailReviewIds(allNodes)
   const totalsById = new Map<string, SubtreeTotals>()
-  const stack: { id: string; expanded: boolean }[] = [{ id: OWNER_NODE_ID, expanded: false }]
+  const stackIds: string[] = [OWNER_NODE_ID]
+  const stackExpanded: boolean[] = [false]
 
-  while (stack.length > 0) {
-    const frame = stack.pop()
-    if (!frame) {
+  while (stackIds.length > 0) {
+    const id = stackIds.pop()
+    const expanded = stackExpanded.pop()
+    if (id === undefined) {
       continue
     }
-    const node = allNodes.get(frame.id)
+    const node = allNodes.get(id)
     if (!node) {
       continue
     }
-    const children = childrenByParent.get(frame.id) ?? []
-    if (!frame.expanded) {
-      stack.push({ id: frame.id, expanded: true })
+    const children = childrenByParent.get(id) ?? []
+    if (!expanded) {
+      stackIds.push(id)
+      stackExpanded.push(true)
       for (const child of children) {
-        stack.push({ id: child.id, expanded: false })
+        stackIds.push(child.id)
+        stackExpanded.push(false)
       }
       continue
     }
-    totalsById.set(frame.id, aggregateNodeTotals(node, children, totalsById, activeFailReviews))
+    totalsById.set(id, aggregateNodeTotals(node, children, totalsById, activeFailReviews))
   }
 
   return totalsById
