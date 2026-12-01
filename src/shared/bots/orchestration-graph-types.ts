@@ -34,6 +34,7 @@ export type OrchestrationGraphRow = {
   state: OrchestrationGraphRowState
   title: string
   progressNote: string | null
+  createdAt: number
   lastActivityAt: number
   phase: OrchestrationPhase | null
   reviewOfDispatchId: string | null
@@ -122,4 +123,16 @@ export type OrchestrationGraph = {
 }
 
 export const OWNER_NODE_ID = 'owner'
-export const UNKNOWN_PARENT_NODE_ID = 'unknown-parent'
+export const UNKNOWN_PARENT_NODE_ID = 'group:unknown-parent'
+
+export function botNodeId(botId: string): string {
+  return `bot:${botId}`
+}
+
+export function chatNodeId(chatId: string): string {
+  return `chat:${chatId}`
+}
+
+export function dispatchNodeId(dispatchId: string): string {
+  return `dispatch:${dispatchId}`
+}

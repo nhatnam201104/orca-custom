@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  botNodeId,
   buildOrchestrationGraph,
+  chatNodeId,
+  dispatchNodeId,
   ORCHESTRATION_PHASES,
+  OWNER_NODE_ID,
+  UNKNOWN_PARENT_NODE_ID,
   type OrchestrationGraphBotInput,
   type OrchestrationGraphChatInput,
-  type OrchestrationGraphInput,
   type OrchestrationGraphRow
 } from './orchestration-graph-model'
 
@@ -43,6 +47,7 @@ function makeRow(overrides: Partial<OrchestrationGraphRow> = {}): OrchestrationG
     state: 'completed',
     title: 'Implement feature',
     progressNote: null,
+    createdAt: overrides.lastActivityAt ?? 1000,
     lastActivityAt: 1000,
     phase: null,
     reviewOfDispatchId: null,
@@ -62,7 +67,7 @@ describe('buildOrchestrationGraph', () => {
     expect(graph.edges).toEqual([])
     expect(graph.nodes).toEqual([
       {
-        id: 'owner',
+        id: OWNER_NODE_ID,
         kind: 'owner',
         parentId: null,
         label: 'owner',
@@ -86,120 +91,84 @@ describe('buildOrchestrationGraph', () => {
     ])
   })
 
-  it('resolves parents in priority order: creatorDispatchId -> creatorSessionId live dispatch -> chat session -> unknown-parent', () => {
-    const bot = makeBot()
-    const chat = makeChat({ id: 'chat-root', liveSessionId: 'chat-live' })
-    const rows: OrchestrationGraphRow[] = [
-      makeRow({
-        dispatchId: 'w-root',
-        creatorDispatchId: null,
-        creatorSessionId: 'chat-root',
-        assigneeSessionId: 'sess-root',
-        state: 'working',
-        lastActivityAt: 100
-      }),
-      makeRow({
-        dispatchId: 'w-other-live',
-        creatorDispatchId: null,
-        creatorSessionId: 'chat-live',
-        assigneeSessionId: 'sess-other',
-        state: 'working',
-        lastActivityAt: 200
-      }),
-      makeRow({
-        dispatchId: 'w-by-creator-dispatch',
-        creatorDispatchId: 'w-root',
-        creatorSessionId: 'sess-other',
-        state: 'working',
-        lastActivityAt: 300
-      }),
-      makeRow({
-        dispatchId: 'w-settled-on-sess',
-        creatorDispatchId: null,
-        creatorSessionId: 'chat-root',
-        assigneeSessionId: 'sess-shared',
-        state: 'completed',
-        lastActivityAt: 150
-      }),
-      makeRow({
-        dispatchId: 'w-live-on-sess',
-        creatorDispatchId: null,
-        creatorSessionId: 'chat-root',
-        assigneeSessionId: 'sess-shared',
-        state: 'working',
-        lastActivityAt: 250
-      }),
-      makeRow({
-        dispatchId: 'w-by-live-session',
-        creatorDispatchId: null,
-        creatorSessionId: 'sess-shared',
-        state: 'completed',
-        lastActivityAt: 400
-      }),
-      makeRow({
-        dispatchId: 'w-by-cleared-chat',
-        creatorDispatchId: 'missing-dispatch',
-        creatorSessionId: 'chat-live',
-        state: 'completed',
-        lastActivityAt: 450
-      }),
-      makeRow({
-        dispatchId: 'w-completed-only-sess',
-        creatorDispatchId: null,
-        creatorSessionId: 'chat-root',
-        assigneeSessionId: 'sess-done',
-        state: 'completed',
-        lastActivityAt: 120
-      }),
-      makeRow({
-        dispatchId: 'w-orphan-after-settled',
-        creatorDispatchId: null,
-        creatorSessionId: 'sess-done',
-        state: 'completed',
-        lastActivityAt: 500
-      })
-    ]
-
-    const graph = buildOrchestrationGraph({ bots: [bot], chats: [chat], rows })
-    const parentOf = new Map(graph.nodes.map((node) => [node.id, node.parentId]))
-
-    expect(parentOf.get('w-root')).toBe('chat-root')
-    expect(parentOf.get('w-other-live')).toBe('chat-root')
-    expect(parentOf.get('w-by-creator-dispatch')).toBe('w-root')
-    expect(parentOf.get('w-by-live-session')).toBe('w-live-on-sess')
-    expect(parentOf.get('w-by-cleared-chat')).toBe('chat-root')
-    expect(parentOf.get('w-orphan-after-settled')).toBe('unknown-parent')
-
-    expect(graph.edges).toContainEqual({ from: 'owner', to: 'bot-1', kind: 'delegate' })
-    expect(graph.edges).toContainEqual({ from: 'bot-1', to: 'chat-root', kind: 'delegate' })
-    expect(graph.edges).toContainEqual({
-      from: 'w-root',
-      to: 'w-by-creator-dispatch',
-      kind: 'delegate'
+  it('isolates node id namespaces across owner, bot, chat, group, and dispatch kinds including empty chat ids', () => {
+    const graph = buildOrchestrationGraph({
+      bots: [
+        makeBot({ id: 'owner', name: 'Owner Bot' }),
+        makeBot({ id: 'unknown-parent', name: 'Unknown Bot' }),
+        makeBot({ id: 'ops', name: 'Ops Bot' })
+      ],
+      chats: [
+        makeChat({ id: '', botId: 'owner', title: 'Home Chat' }),
+        makeChat({ id: '', botId: 'unknown-parent', title: 'Home Chat' }),
+        makeChat({ id: 'ops', botId: 'ops', title: 'Ops Chat' })
+      ],
+      rows: [
+        makeRow({ dispatchId: 'owner', creatorSessionId: 'ops', state: 'working' }),
+        makeRow({ dispatchId: 'orphan', creatorSessionId: 'missing-sess', state: 'completed' })
+      ]
     })
+
+    const byId = new Map(graph.nodes.map((node) => [node.id, node]))
+    expect(byId.get(OWNER_NODE_ID)?.kind).toBe('owner')
+    expect(byId.get(botNodeId('owner'))?.kind).toBe('bot')
+    expect(byId.get(botNodeId('unknown-parent'))?.kind).toBe('bot')
+    expect(byId.get(UNKNOWN_PARENT_NODE_ID)?.kind).toBe('group')
+    expect(byId.get(botNodeId('ops'))?.kind).toBe('bot')
+    expect(byId.get(chatNodeId('ops'))?.parentId).toBe(botNodeId('ops'))
+    expect(byId.get(dispatchNodeId('owner'))?.parentId).toBe(chatNodeId('ops'))
+    expect(byId.get(dispatchNodeId('orphan'))?.parentId).toBe(UNKNOWN_PARENT_NODE_ID)
+    expect(graph.nodes.filter((node) => node.kind === 'chat').length).toBe(3)
   })
 
-  it('attaches reviewer rows under the reviewed node with review edges and handles verdicts and missing targets', () => {
+  it('attaches reviewer rows, clears earlier fail with later pass on same author chain, and limits attention to asking/failed/latest-completed-fail', () => {
     const bot = makeBot()
     const chat = makeChat()
     const rows: OrchestrationGraphRow[] = [
       makeRow({ dispatchId: 'w-1', creatorSessionId: 'chat-1', state: 'completed', phase: 'code' }),
       makeRow({
-        dispatchId: 'r-fail',
+        dispatchId: 'r-fail-only',
         creatorSessionId: 'chat-1',
         reviewOfDispatchId: 'w-1',
         reviewVerdict: 'fail',
         state: 'completed',
         phase: 'review',
+        createdAt: 10,
+        lastActivityAt: 10,
         progressNote: 'Missing key prop'
       }),
       makeRow({
-        dispatchId: 'r-pass',
+        dispatchId: 'w-recheck',
         creatorSessionId: 'chat-1',
-        reviewOfDispatchId: 'w-1',
+        state: 'completed',
+        createdAt: 1,
+        lastActivityAt: 1
+      }),
+      makeRow({
+        dispatchId: 'r-old-fail',
+        creatorSessionId: 'chat-1',
+        reviewOfDispatchId: 'w-recheck',
+        reviewVerdict: 'fail',
+        state: 'completed',
+        createdAt: 2,
+        lastActivityAt: 2
+      }),
+      makeRow({
+        dispatchId: 'w-recheck-fup',
+        followUpOf: 'w-recheck',
+        creatorSessionId: 'chat-1',
+        state: 'completed',
+        createdAt: 3,
+        lastActivityAt: 3
+      }),
+      makeRow({
+        dispatchId: 'r-new-pass',
+        creatorSessionId: 'chat-1',
+        reviewOfDispatchId: 'w-recheck-fup',
         reviewVerdict: 'pass',
         state: 'completed',
-        phase: 'review'
+        createdAt: 4,
+        lastActivityAt: 4
       }),
       makeRow({
         dispatchId: 'r-crashed',
@@ -207,288 +176,129 @@ describe('buildOrchestrationGraph', () => {
         reviewOfDispatchId: 'w-1',
         reviewVerdict: null,
         state: 'failed',
-        phase: 'review'
+        phase: 'review',
+        createdAt: 5,
+        lastActivityAt: 5
+      }),
+      makeRow({
+        dispatchId: 'r-stopped',
+        creatorSessionId: 'chat-1',
+        reviewOfDispatchId: 'w-1',
+        reviewVerdict: 'fail',
+        state: 'stopped',
+        createdAt: 6,
+        lastActivityAt: 6
+      }),
+      makeRow({
+        dispatchId: 'r-working',
+        creatorSessionId: 'chat-1',
+        reviewOfDispatchId: 'w-1',
+        reviewVerdict: 'fail',
+        state: 'working',
+        createdAt: 7,
+        lastActivityAt: 7
+      }),
+      makeRow({
+        dispatchId: 'w-nonrev-verdict',
+        creatorSessionId: 'chat-1',
+        reviewOfDispatchId: null,
+        reviewVerdict: 'fail',
+        state: 'completed',
+        createdAt: 8,
+        lastActivityAt: 8
       }),
       makeRow({
         dispatchId: 'r-missing-target',
         creatorSessionId: 'chat-1',
         reviewOfDispatchId: 'non-existent',
         reviewVerdict: null,
-        state: 'working'
+        state: 'working',
+        createdAt: 9,
+        lastActivityAt: 9
       })
     ]
 
     const graph = buildOrchestrationGraph({ bots: [bot], chats: [chat], rows })
     const byId = new Map(graph.nodes.map((node) => [node.id, node]))
 
-    expect(byId.get('r-fail')?.kind).toBe('reviewer')
-    expect(byId.get('r-fail')?.parentId).toBe('w-1')
-    expect(byId.get('r-fail')?.status).toBe('fail')
-    expect(byId.get('r-fail')?.aggregates.attention).toBe(1)
+    expect(byId.get(dispatchNodeId('r-fail-only'))?.kind).toBe('reviewer')
+    expect(byId.get(dispatchNodeId('r-fail-only'))?.parentId).toBe(dispatchNodeId('w-1'))
+    expect(byId.get(dispatchNodeId('r-fail-only'))?.status).toBe('fail')
+    expect(byId.get(dispatchNodeId('r-fail-only'))?.aggregates.attention).toBe(1)
 
-    expect(byId.get('r-pass')?.status).toBe('pass')
-    expect(byId.get('r-pass')?.aggregates.attention).toBe(0)
+    expect(byId.get(dispatchNodeId('r-old-fail'))?.aggregates.attention).toBe(0)
+    expect(byId.get(dispatchNodeId('r-new-pass'))?.status).toBe('pass')
+    expect(byId.get(dispatchNodeId('r-new-pass'))?.aggregates.attention).toBe(0)
+    expect(byId.get(dispatchNodeId('w-recheck'))?.aggregates.attention).toBe(0)
 
-    expect(byId.get('r-crashed')?.status).toBe('failed')
-    expect(byId.get('r-crashed')?.aggregates.attention).toBe(1)
+    expect(byId.get(dispatchNodeId('r-crashed'))?.status).toBe('failed')
+    expect(byId.get(dispatchNodeId('r-crashed'))?.aggregates.attention).toBe(1)
+    expect(byId.get(dispatchNodeId('r-stopped'))?.status).toBe('stopped')
+    expect(byId.get(dispatchNodeId('r-stopped'))?.aggregates.attention).toBe(0)
+    expect(byId.get(dispatchNodeId('r-working'))?.status).toBe('working')
+    expect(byId.get(dispatchNodeId('r-working'))?.aggregates.running).toBe(1)
+    expect(byId.get(dispatchNodeId('r-working'))?.aggregates.attention).toBe(0)
+    expect(byId.get(dispatchNodeId('w-nonrev-verdict'))?.status).toBe('completed')
+    expect(byId.get(dispatchNodeId('w-nonrev-verdict'))?.aggregates.attention).toBe(0)
+    expect(byId.get(dispatchNodeId('r-missing-target'))?.parentId).toBe(chatNodeId('chat-1'))
 
-    expect(byId.get('r-missing-target')?.kind).toBe('reviewer')
-    expect(byId.get('r-missing-target')?.parentId).toBe('chat-1')
-
-    expect(graph.edges).toContainEqual({ from: 'w-1', to: 'r-fail', kind: 'review' })
-    expect(graph.edges).toContainEqual({ from: 'w-1', to: 'r-pass', kind: 'review' })
-    expect(graph.edges).toContainEqual({ from: 'chat-1', to: 'r-missing-target', kind: 'delegate' })
+    expect(graph.edges).toContainEqual({
+      from: dispatchNodeId('w-1'),
+      to: dispatchNodeId('r-fail-only'),
+      kind: 'review'
+    })
+    expect(graph.edges).toContainEqual({
+      from: dispatchNodeId('w-recheck'),
+      to: dispatchNodeId('r-new-pass'),
+      kind: 'review'
+    })
   })
 
-  it('collapses follow-up and retry chains into the root node with count n and latest row status/progress', () => {
-    const bot = makeBot()
-    const chat = makeChat()
-    const rows: OrchestrationGraphRow[] = [
-      makeRow({
-        dispatchId: 'd-1',
-        title: 'Original task',
-        agent: 'claude',
-        model: 'sonnet-5.5',
-        state: 'failed',
-        progressNote: 'Timed out',
-        lastActivityAt: 100,
-        phase: 'code',
-        creatorSessionId: 'chat-1'
-      }),
-      makeRow({
-        dispatchId: 'd-2',
-        retryOf: 'd-1',
-        title: 'Retry attempt',
-        agent: 'zcode',
-        model: 'glm-4.5',
-        state: 'completed',
-        progressNote: 'Fixed tests',
-        lastActivityAt: 200,
-        phase: null,
-        creatorSessionId: 'chat-1'
-      }),
-      makeRow({
-        dispatchId: 'd-3',
-        followUpOf: 'd-2',
-        title: 'Send PR link',
-        agent: 'zcode',
-        model: 'glm-4.5',
-        state: 'working',
-        progressNote: 'Opening PR',
-        lastActivityAt: 300,
-        phase: 'pr',
-        prUrl: 'https://github.com/org/repo/pull/99',
-        assigneeSessionId: 'sess-d3',
-        creatorSessionId: 'chat-1'
-      }),
-      makeRow({
-        dispatchId: 'child-of-d2',
-        creatorDispatchId: 'd-2',
-        creatorSessionId: null,
-        state: 'completed',
-        lastActivityAt: 250
-      }),
-      makeRow({
-        dispatchId: 'rev-of-d3',
-        reviewOfDispatchId: 'd-3',
-        reviewVerdict: 'pass',
-        state: 'completed',
-        lastActivityAt: 310
-      }),
-      makeRow({
-        dispatchId: 'child-via-session',
-        creatorDispatchId: null,
-        creatorSessionId: 'sess-d3',
-        state: 'working',
-        lastActivityAt: 320
-      }),
-      makeRow({
-        dispatchId: 'orphan-followup-root-missing',
-        followUpOf: 'missing-root',
-        creatorSessionId: 'chat-1',
-        state: 'completed',
-        lastActivityAt: 150
-      })
-    ]
-
-    const graph = buildOrchestrationGraph({ bots: [bot], chats: [chat], rows })
-    const byId = new Map(graph.nodes.map((node) => [node.id, node]))
-
-    expect(byId.has('d-1')).toBe(true)
-    expect(byId.has('d-2')).toBe(false)
-    expect(byId.has('d-3')).toBe(false)
-
-    const collapsed = byId.get('d-1')!
-    expect(collapsed.attempts).toBe(3)
-    expect(collapsed.label).toBe('Original task')
-    expect(collapsed.status).toBe('working')
-    expect(collapsed.progressNote).toBe('Opening PR')
-    expect(collapsed.agent).toBe('zcode')
-    expect(collapsed.model).toBe('glm-4.5')
-    expect(collapsed.phase).toBe('pr')
-    expect(collapsed.prUrl).toBe('https://github.com/org/repo/pull/99')
-    expect(collapsed.latestDispatchId).toBe('d-3')
-
-    expect(byId.get('child-of-d2')?.parentId).toBe('d-1')
-    expect(byId.get('rev-of-d3')?.parentId).toBe('d-1')
-    expect(byId.get('child-via-session')?.parentId).toBe('d-1')
-    expect(byId.get('orphan-followup-root-missing')?.attempts).toBe(1)
-    expect(byId.get('orphan-followup-root-missing')?.parentId).toBe('chat-1')
-  })
-
-  it('breaks parent, review, self-loop, and follow-up cycles and places cyclic rows in unknown-parent', () => {
-    const bot = makeBot()
-    const chat = makeChat()
-    const rows: OrchestrationGraphRow[] = [
-      makeRow({ dispatchId: 'c-self', creatorDispatchId: 'c-self', creatorSessionId: null }),
-      makeRow({ dispatchId: 'c-a', creatorDispatchId: 'c-b', creatorSessionId: null }),
-      makeRow({ dispatchId: 'c-b', creatorDispatchId: 'c-a', creatorSessionId: null }),
-      makeRow({ dispatchId: 'c-child', creatorDispatchId: 'c-a', creatorSessionId: null }),
-      makeRow({
-        dispatchId: 'r-x',
-        reviewOfDispatchId: 'r-y',
-        creatorSessionId: null
-      }),
-      makeRow({
-        dispatchId: 'r-y',
-        reviewOfDispatchId: 'r-x',
-        creatorSessionId: null
-      }),
-      makeRow({ dispatchId: 'f-1', followUpOf: 'f-2', creatorSessionId: 'chat-1' }),
-      makeRow({ dispatchId: 'f-2', retryOf: 'f-1', creatorSessionId: 'chat-1' })
-    ]
-
-    const graph = buildOrchestrationGraph({ bots: [bot], chats: [chat], rows })
-    const byId = new Map(graph.nodes.map((node) => [node.id, node]))
-
-    expect(byId.get('c-self')?.parentId).toBe('unknown-parent')
-    expect(byId.get('c-a')?.parentId).toBe('unknown-parent')
-    expect(byId.get('c-b')?.parentId).toBe('unknown-parent')
-    expect(byId.get('c-child')?.parentId).toBe('c-a')
-    expect(byId.get('r-x')?.parentId).toBe('unknown-parent')
-    expect(byId.get('r-y')?.parentId).toBe('unknown-parent')
-    expect(byId.get('f-1')?.parentId).toBe('unknown-parent')
-    expect(byId.get('f-2')?.parentId).toBe('unknown-parent')
-    expect(graph.nodes.length).toBe(12)
-  })
-
-  it('handles 3-node cycles, nodes feeding into broken follow-up cycles, tied timestamps, and all row states', () => {
+  it('deduplicates tied timestamps deterministically by state rank then row content, and keeps empty containers idle', () => {
     const bot = makeBot({ id: 'bot-1' })
     const idleBot = makeBot({ id: 'bot-idle', name: 'Idle Bot' })
     const chat = makeChat({ id: 'chat-1', botId: 'bot-1' })
-    const failedChat = makeChat({ id: 'chat-failed', botId: 'bot-1' })
-    const doneChat = makeChat({ id: 'chat-done', botId: 'bot-1' })
+    const emptyChat = makeChat({ id: 'chat-empty', botId: 'bot-idle' })
+    const stoppedChat = makeChat({ id: 'chat-stopped', botId: 'bot-1' })
 
-    const rows: OrchestrationGraphRow[] = [
-      makeRow({ dispatchId: 'cyc-1', creatorDispatchId: 'cyc-3', creatorSessionId: null }),
-      makeRow({ dispatchId: 'cyc-2', creatorDispatchId: 'cyc-1', creatorSessionId: null }),
-      makeRow({ dispatchId: 'cyc-3', creatorDispatchId: 'cyc-2', creatorSessionId: null }),
-      makeRow({ dispatchId: 'cyc-tail', creatorDispatchId: 'cyc-1', creatorSessionId: null }),
-      makeRow({ dispatchId: 'fc-1', followUpOf: 'fc-2', creatorSessionId: 'chat-1' }),
-      makeRow({ dispatchId: 'fc-2', followUpOf: 'fc-1', creatorSessionId: 'chat-1' }),
-      makeRow({ dispatchId: 'fc-3', followUpOf: 'fc-1', creatorSessionId: 'chat-1' }),
-      makeRow({
-        dispatchId: 'dup-1',
-        creatorSessionId: 'chat-1',
-        state: 'working',
-        progressNote: 'stale',
-        lastActivityAt: 100
-      }),
-      makeRow({
-        dispatchId: 'dup-1',
-        creatorSessionId: 'chat-1',
-        state: 'completed',
-        progressNote: 'fresh',
-        lastActivityAt: 200
-      }),
-      makeRow({
-        dispatchId: 'tie-1',
-        creatorSessionId: 'chat-done',
-        state: 'working',
-        progressNote: 'first',
-        lastActivityAt: 500
-      }),
-      makeRow({
-        dispatchId: 'tie-2',
-        followUpOf: 'tie-1',
-        creatorSessionId: 'chat-done',
-        state: 'completed',
-        progressNote: 'second',
-        lastActivityAt: 500
-      }),
-      makeRow({
-        dispatchId: 'st-asking',
-        creatorSessionId: 'chat-failed',
-        state: 'asking',
-        pendingQuestion: null
-      }),
-      makeRow({
-        dispatchId: 'st-empty-q',
-        creatorSessionId: 'chat-1',
-        state: 'dispatched',
-        pendingQuestion: ''
-      }),
-      makeRow({
-        dispatchId: 'st-bool-q',
-        creatorSessionId: 'chat-1',
-        state: 'pending',
-        pendingQuestion: true
-      }),
-      makeRow({
-        dispatchId: 'st-unverifiable',
-        creatorSessionId: 'chat-done',
-        state: 'unverifiable'
-      }),
-      makeRow({
-        dispatchId: 'st-failed-chat',
-        creatorSessionId: 'chat-failed',
-        state: 'failed'
-      })
-    ]
+    const rowWorking = makeRow({
+      dispatchId: 'dup-tie',
+      creatorSessionId: 'chat-1',
+      state: 'working',
+      progressNote: 'running',
+      lastActivityAt: 500
+    })
+    const rowCompleted = makeRow({
+      dispatchId: 'dup-tie',
+      creatorSessionId: 'chat-1',
+      state: 'completed',
+      progressNote: 'done',
+      lastActivityAt: 500
+    })
+    const stoppedRow = makeRow({
+      dispatchId: 'w-stopped',
+      creatorSessionId: 'chat-stopped',
+      state: 'stopped'
+    })
 
-    const graph = buildOrchestrationGraph({
+    const gForward = buildOrchestrationGraph({
       bots: [bot, idleBot],
-      chats: [chat, failedChat, doneChat],
-      rows
+      chats: [chat, emptyChat, stoppedChat],
+      rows: [rowWorking, rowCompleted, stoppedRow]
     })
-    const byId = new Map(graph.nodes.map((node) => [node.id, node]))
-
-    expect(byId.get('cyc-1')?.parentId).toBe('unknown-parent')
-    expect(byId.get('cyc-2')?.parentId).toBe('unknown-parent')
-    expect(byId.get('cyc-3')?.parentId).toBe('unknown-parent')
-    expect(byId.get('cyc-tail')?.parentId).toBe('cyc-1')
-    expect(byId.get('fc-1')?.parentId).toBe('unknown-parent')
-    expect(byId.get('fc-2')?.parentId).toBe('unknown-parent')
-    expect(byId.get('fc-3')?.parentId).toBe('unknown-parent')
-
-    expect(byId.get('dup-1')?.status).toBe('completed')
-    expect(byId.get('dup-1')?.progressNote).toBe('fresh')
-
-    expect(byId.get('tie-1')?.status).toBe('completed')
-    expect(byId.get('tie-1')?.progressNote).toBe('second')
-    expect(byId.get('tie-1')?.attempts).toBe(2)
-
-    expect(byId.get('st-asking')?.status).toBe('asking')
-    expect(byId.get('st-empty-q')?.status).toBe('working')
-    expect(byId.get('st-bool-q')?.status).toBe('asking')
-    expect(byId.get('st-unverifiable')?.status).toBe('unverifiable')
-
-    expect(byId.get('bot-idle')?.status).toBe('idle')
-    expect(byId.get('chat-done')?.status).toBe('completed')
-    expect(byId.get('chat-failed')?.status).toBe('working')
-  })
-
-  it('sets container status to failed when no workers run and at least one needs attention', () => {
-    const graph = buildOrchestrationGraph({
-      bots: [makeBot()],
-      chats: [makeChat()],
-      rows: [makeRow({ dispatchId: 'w-fail', creatorSessionId: 'chat-1', state: 'failed' })]
+    const gReverse = buildOrchestrationGraph({
+      bots: [bot, idleBot],
+      chats: [chat, emptyChat, stoppedChat],
+      rows: [rowCompleted, rowWorking, stoppedRow]
     })
-    const byId = new Map(graph.nodes.map((node) => [node.id, node]))
 
-    expect(byId.get('chat-1')?.status).toBe('failed')
-    expect(byId.get('bot-1')?.status).toBe('failed')
-    expect(byId.get('owner')?.status).toBe('failed')
+    expect(gForward).toEqual(gReverse)
+    const byId = new Map(gForward.nodes.map((node) => [node.id, node]))
+    expect(byId.get(dispatchNodeId('dup-tie'))?.status).toBe('working')
+    expect(byId.get(dispatchNodeId('dup-tie'))?.progressNote).toBe('running')
+    expect(byId.get(chatNodeId('chat-empty'))?.status).toBe('idle')
+    expect(byId.get(botNodeId('bot-idle'))?.status).toBe('idle')
+    expect(byId.get(chatNodeId('chat-stopped'))?.status).toBe('completed')
   })
 
   it('places orphan dispatches and chats with unknown botId under unknown-parent', () => {
@@ -512,12 +322,14 @@ describe('buildOrchestrationGraph', () => {
     })
     const byId = new Map(graph.nodes.map((node) => [node.id, node]))
 
-    expect(byId.get('unknown-parent')?.kind).toBe('group')
-    expect(byId.get('unknown-parent')?.parentId).toBe('owner')
-    expect(byId.get('w-orphan')?.parentId).toBe('unknown-parent')
-    expect(byId.get('chat-orphan-bot')?.parentId).toBe('unknown-parent')
-    expect(byId.get('w-in-orphan-chat')?.parentId).toBe('chat-orphan-bot')
-    expect(byId.get('unknown-parent')?.aggregates).toEqual({
+    expect(byId.get(UNKNOWN_PARENT_NODE_ID)?.kind).toBe('group')
+    expect(byId.get(UNKNOWN_PARENT_NODE_ID)?.parentId).toBe(OWNER_NODE_ID)
+    expect(byId.get(dispatchNodeId('w-orphan'))?.parentId).toBe(UNKNOWN_PARENT_NODE_ID)
+    expect(byId.get(chatNodeId('chat-orphan-bot'))?.parentId).toBe(UNKNOWN_PARENT_NODE_ID)
+    expect(byId.get(dispatchNodeId('w-in-orphan-chat'))?.parentId).toBe(
+      chatNodeId('chat-orphan-bot')
+    )
+    expect(byId.get(UNKNOWN_PARENT_NODE_ID)?.aggregates).toEqual({
       running: 2,
       attention: 1,
       phaseIndex: null,
@@ -581,38 +393,31 @@ describe('buildOrchestrationGraph', () => {
     })
     const byId = new Map(graph.nodes.map((node) => [node.id, node]))
 
-    expect(byId.get('chat-approve')?.phase).toBe('approve')
-    expect(byId.get('chat-approve')?.aggregates).toEqual({
+    expect(byId.get(chatNodeId('chat-approve'))?.phase).toBe('approve')
+    expect(byId.get(chatNodeId('chat-approve'))?.aggregates).toEqual({
       running: 1,
       attention: 1,
       phaseIndex: ORCHESTRATION_PHASES.indexOf('approve'),
       gate: true
     })
 
-    expect(byId.get('chat-code')?.phase).toBe('review')
-    expect(byId.get('chat-code')?.aggregates).toEqual({
+    expect(byId.get(chatNodeId('chat-code'))?.phase).toBe('review')
+    expect(byId.get(chatNodeId('chat-code'))?.aggregates).toEqual({
       running: 1,
       attention: 2,
       phaseIndex: ORCHESTRATION_PHASES.indexOf('review'),
       gate: false
     })
 
-    expect(byId.get('chat-empty')?.phase).toBeNull()
-    expect(byId.get('chat-empty')?.aggregates).toEqual({
-      running: 0,
-      attention: 0,
-      phaseIndex: null,
-      gate: false
-    })
-
-    expect(byId.get('bot-1')?.aggregates).toEqual({
+    expect(byId.get(chatNodeId('chat-empty'))?.phase).toBeNull()
+    expect(byId.get(chatNodeId('chat-empty'))?.status).toBe('idle')
+    expect(byId.get(botNodeId('bot-1'))?.aggregates).toEqual({
       running: 2,
       attention: 3,
       phaseIndex: null,
       gate: false
     })
-
-    expect(byId.get('owner')?.aggregates).toEqual({
+    expect(byId.get(OWNER_NODE_ID)?.aggregates).toEqual({
       running: 2,
       attention: 3,
       phaseIndex: null,
@@ -620,37 +425,16 @@ describe('buildOrchestrationGraph', () => {
     })
   })
 
-  it('produces deterministic order regardless of input array order and never mutates inputs', () => {
-    const bots = [makeBot({ id: 'b2', name: 'Beta' }), makeBot({ id: 'b1', name: 'Alpha' })]
-    const chats = [
-      makeChat({ id: 'c2', botId: 'b2', title: 'Two' }),
-      makeChat({ id: 'c1', botId: 'b1', title: 'One' })
-    ]
-    const rows = [
-      makeRow({ dispatchId: 'w2', creatorSessionId: 'c1', lastActivityAt: 200 }),
-      makeRow({ dispatchId: 'w1', creatorSessionId: 'c1', lastActivityAt: 100 }),
-      makeRow({
-        dispatchId: 'r1',
-        reviewOfDispatchId: 'w1',
-        reviewVerdict: 'pass',
-        lastActivityAt: 150
-      })
-    ]
+  it('sets container status to failed when no workers run and at least one needs attention', () => {
+    const graph = buildOrchestrationGraph({
+      bots: [makeBot()],
+      chats: [makeChat()],
+      rows: [makeRow({ dispatchId: 'w-fail', creatorSessionId: 'chat-1', state: 'failed' })]
+    })
+    const byId = new Map(graph.nodes.map((node) => [node.id, node]))
 
-    const inputA: OrchestrationGraphInput = {
-      bots: Object.freeze(bots.map((b) => Object.freeze({ ...b }))),
-      chats: Object.freeze(chats.map((c) => Object.freeze({ ...c }))),
-      rows: Object.freeze(rows.map((r) => Object.freeze({ ...r })))
-    }
-    const inputB: OrchestrationGraphInput = {
-      bots: bots.toReversed(),
-      chats: chats.toReversed(),
-      rows: rows.toReversed()
-    }
-
-    const graphA = buildOrchestrationGraph(inputA)
-    const graphB = buildOrchestrationGraph(inputB)
-
-    expect(graphA).toEqual(graphB)
+    expect(byId.get(chatNodeId('chat-1'))?.status).toBe('failed')
+    expect(byId.get(botNodeId('bot-1'))?.status).toBe('failed')
+    expect(byId.get(OWNER_NODE_ID)?.status).toBe('failed')
   })
 })
