@@ -110,20 +110,20 @@ function emitGraph(
 ): OrchestrationGraph {
   const nodes: OrchestrationGraphNode[] = []
   const edges: OrchestrationGraphEdge[] = []
-  const stackIds: string[] = [OWNER_NODE_ID]
+  const root = allNodes.get(OWNER_NODE_ID)
+  if (!root) {
+    return { nodes, edges }
+  }
+  const stackNodes: DraftNode[] = [root]
   const stackDepths: number[] = [0]
 
-  while (stackIds.length > 0) {
-    const id = stackIds.pop()
+  while (stackNodes.length > 0) {
+    const draft = stackNodes.pop()
     const depth = stackDepths.pop() ?? 0
-    if (id === undefined) {
+    if (draft === undefined) {
       continue
     }
-    const draft = allNodes.get(id)
-    if (!draft) {
-      continue
-    }
-    const totals = totalsById.get(id) ?? {
+    const totals = totalsById.get(draft.id) ?? {
       running: 0,
       attention: 0,
       dispatchCount: 0,
@@ -133,11 +133,10 @@ function emitGraph(
     if (draft.parentId !== null && draft.edgeKind !== null) {
       edges.push({ from: draft.parentId, to: draft.id, kind: draft.edgeKind })
     }
-    const children = childrenByParent.get(id) ?? []
-    for (let i = children.length - 1; i >= 0; i -= 1) {
-      const child = children[i]
-      if (child) {
-        stackIds.push(child.id)
+    const children = childrenByParent.get(draft.id)
+    if (children) {
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        stackNodes.push(children[i])
         stackDepths.push(depth + 1)
       }
     }

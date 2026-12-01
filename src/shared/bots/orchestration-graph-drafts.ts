@@ -1,7 +1,7 @@
 import {
   breakParentCycles,
-  resolveChainParent,
-  resolveDirectRefParent,
+  planChainParent,
+  resolveSessionChainParent,
   type DraftNode,
   type ParentOverride
 } from './orchestration-graph-parents'
@@ -12,7 +12,7 @@ import {
 import {
   collapseChains,
   compareText,
-  deduplicateRows,
+  deduplicateRowsById,
   type ChainSummary
 } from './orchestration-graph-rows'
 import { createdAtOf, finiteTimestamp, resolveDispatchStatus } from './orchestration-graph-status'
@@ -136,7 +136,7 @@ function indexChats(chats: readonly OrchestrationGraphChatInput[]): {
 export function indexGraphInputs(input: OrchestrationGraphInput): IndexedInputs {
   const { botEntries, botNodeByRawId } = indexBots(input.bots)
   const { chatEntries, chatBySessionId } = indexChats(input.chats)
-  const { chains, chainNodeByDispatchId } = collapseChains(deduplicateRows(input.rows))
+  const { chains, chainNodeByDispatchId } = collapseChains(deduplicateRowsById(input.rows))
   const sessionIndex = buildSessionDispatchIndex(chains)
   return {
     botEntries,
@@ -149,57 +149,34 @@ export function indexGraphInputs(input: OrchestrationGraphInput): IndexedInputs 
   }
 }
 
-function buildDispatchDrafts(indexed: IndexedInputs): Map<string, DraftNode> {
-  const directOverrides = new Map<string, ParentOverride | null>()
-  const directRefParents = new Map<string, string>()
-  for (const chain of indexed.chains) {
-    const direct = resolveDirectRefParent(chain, indexed.chainNodeByDispatchId)
-    directOverrides.set(chain.nodeId, direct)
-    if (direct && direct.parentId !== UNKNOWN_PARENT_NODE_ID) {
-      directRefParents.set(chain.nodeId, direct.parentId)
-    }
+function toDispatchDraft(chain: ChainSummary, parent: ParentOverride): DraftNode {
+  const isReviewer = (chain.latest.reviewOfDispatchId ?? chain.root.reviewOfDispatchId) !== null
+  return {
+    id: chain.nodeId,
+    kind: isReviewer ? 'reviewer' : 'worker',
+    parentId: parent.parentId,
+    edgeKind: parent.edgeKind,
+    label: chain.root.title || chain.latest.title,
+    agent: chain.latest.agent,
+    model: chain.latest.model,
+    status: resolveDispatchStatus(chain.latest, isReviewer),
+    phase: chain.phase,
+    attempts: chain.members.length,
+    dispatchId: chain.root.dispatchId,
+    latestDispatchId: chain.latest.dispatchId,
+    role: chain.latest.role ?? chain.root.role ?? null,
+    progressNote: chain.latest.progressNote,
+    createdAt: createdAtOf(chain.latest),
+    lastActivityAt: finiteTimestamp(chain.latest.lastActivityAt),
+    itemRef: chain.itemRef,
+    prUrl: chain.prUrl,
+    pendingQuestion: chain.latest.pendingQuestion,
+    reviewVerdict: isReviewer ? chain.latest.reviewVerdict : null
   }
-
-  const dispatchNodes = new Map<string, DraftNode>()
-  for (const chain of indexed.chains) {
-    const isReviewer = (chain.latest.reviewOfDispatchId ?? chain.root.reviewOfDispatchId) !== null
-    const { parentId, edgeKind } = resolveChainParent(
-      chain,
-      directOverrides.get(chain.nodeId) ?? null,
-      indexed.sessionIndex,
-      indexed.chatBySessionId,
-      directRefParents
-    )
-    dispatchNodes.set(chain.nodeId, {
-      id: chain.nodeId,
-      kind: isReviewer ? 'reviewer' : 'worker',
-      parentId,
-      edgeKind,
-      label: chain.root.title || chain.latest.title,
-      agent: chain.latest.agent,
-      model: chain.latest.model,
-      status: resolveDispatchStatus(chain.latest, isReviewer),
-      phase: chain.phase,
-      attempts: chain.members.length,
-      dispatchId: chain.root.dispatchId,
-      latestDispatchId: chain.latest.dispatchId,
-      role: chain.latest.role ?? chain.root.role ?? null,
-      progressNote: chain.latest.progressNote,
-      createdAt: createdAtOf(chain.latest),
-      lastActivityAt: finiteTimestamp(chain.latest.lastActivityAt),
-      itemRef: chain.itemRef,
-      prUrl: chain.prUrl,
-      pendingQuestion: chain.latest.pendingQuestion,
-      reviewVerdict: isReviewer ? chain.latest.reviewVerdict : null
-    })
-  }
-  return dispatchNodes
 }
 
-export function buildDraftNodes(indexed: IndexedInputs): Map<string, DraftNode> {
-  const dispatchNodes = buildDispatchDrafts(indexed)
-  const cycleOverrides = breakParentCycles(dispatchNodes)
-  const allNodes = new Map<string, DraftNode>()
+function addContainerDrafts(allNodes: Map<string, DraftNode>, indexed: IndexedInputs): boolean {
+  let hasUnknownParent = false
   allNodes.set(
     OWNER_NODE_ID,
     makeContainerDraft(OWNER_NODE_ID, 'owner', null, OWNER_NODE_ID, null, null)
@@ -212,13 +189,96 @@ export function buildDraftNodes(indexed: IndexedInputs): Map<string, DraftNode> 
   }
   for (const { nodeId, chat } of indexed.chatEntries) {
     const parentId = indexed.botNodeByRawId.get(chat.botId) ?? UNKNOWN_PARENT_NODE_ID
+    if (parentId === UNKNOWN_PARENT_NODE_ID) {
+      hasUnknownParent = true
+    }
     allNodes.set(nodeId, makeContainerDraft(nodeId, 'chat', parentId, chat.title, null, null))
   }
-  for (const [id, node] of dispatchNodes) {
-    const override = cycleOverrides.get(id)
-    allNodes.set(id, override ? { ...node, ...override } : node)
+  return hasUnknownParent
+}
+
+type PendingSessionChain = {
+  chain: ChainSummary
+  sessionId: string
+  createdAt: number
+}
+
+function resolvePendingSessionDrafts(
+  pendingSession: PendingSessionChain[],
+  allNodes: Map<string, DraftNode>,
+  indexed: IndexedInputs,
+  dispatchParents: Map<string, string>
+): boolean {
+  let hasUnknownParent = false
+  if (pendingSession.length > 1) {
+    pendingSession.sort(
+      (a, b) => a.createdAt - b.createdAt || compareText(a.chain.nodeId, b.chain.nodeId)
+    )
   }
-  if ([...allNodes.values()].some((node) => node.parentId === UNKNOWN_PARENT_NODE_ID)) {
+  for (const item of pendingSession) {
+    const parent = resolveSessionChainParent(
+      item.chain.nodeId,
+      item.sessionId,
+      item.createdAt,
+      indexed.sessionIndex,
+      dispatchParents
+    )
+    allNodes.set(item.chain.nodeId, toDispatchDraft(item.chain, parent))
+    if (parent.parentId === UNKNOWN_PARENT_NODE_ID) {
+      hasUnknownParent = true
+    } else {
+      dispatchParents.set(item.chain.nodeId, parent.parentId)
+    }
+  }
+  return hasUnknownParent
+}
+
+function addDispatchDrafts(allNodes: Map<string, DraftNode>, indexed: IndexedInputs): boolean {
+  const dispatchParents = new Map<string, string>()
+  const pendingSession: PendingSessionChain[] = []
+  let hasUnknownParent = false
+
+  for (const chain of indexed.chains) {
+    const plan = planChainParent(chain, indexed.chainNodeByDispatchId, indexed.chatBySessionId)
+    if (plan.kind === 'resolved') {
+      allNodes.set(chain.nodeId, toDispatchDraft(chain, plan.parent))
+      if (plan.isDispatchParent) {
+        dispatchParents.set(chain.nodeId, plan.parent.parentId)
+      } else if (plan.parent.parentId === UNKNOWN_PARENT_NODE_ID) {
+        hasUnknownParent = true
+      }
+    } else if (!indexed.sessionIndex.has(plan.sessionId)) {
+      allNodes.set(
+        chain.nodeId,
+        toDispatchDraft(chain, { parentId: UNKNOWN_PARENT_NODE_ID, edgeKind: 'delegate' })
+      )
+      hasUnknownParent = true
+    } else {
+      pendingSession.push({ chain, sessionId: plan.sessionId, createdAt: plan.createdAt })
+    }
+  }
+
+  return (
+    resolvePendingSessionDrafts(pendingSession, allNodes, indexed, dispatchParents) ||
+    hasUnknownParent
+  )
+}
+
+export function buildDraftNodes(indexed: IndexedInputs): Map<string, DraftNode> {
+  const allNodes = new Map<string, DraftNode>()
+  let hasUnknownParent = addContainerDrafts(allNodes, indexed)
+  if (addDispatchDrafts(allNodes, indexed)) {
+    hasUnknownParent = true
+  }
+  const cycleOverrides = breakParentCycles(allNodes)
+  for (const [id, override] of cycleOverrides) {
+    const existing = allNodes.get(id)
+    if (existing) {
+      allNodes.set(id, { ...existing, ...override })
+      hasUnknownParent = true
+    }
+  }
+  if (hasUnknownParent) {
     allNodes.set(
       UNKNOWN_PARENT_NODE_ID,
       makeContainerDraft(

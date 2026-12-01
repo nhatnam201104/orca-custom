@@ -20,7 +20,8 @@ function buildSearchEntry(rawCandidates: SessionDispatchCandidate[]): SessionSea
     (a, b) =>
       a.createdAt - b.createdAt ||
       a.lastActivityAt - b.lastActivityAt ||
-      compareText(a.nodeId, b.nodeId)
+      compareText(a.nodeId, b.nodeId) ||
+      (a.live ? 1 : 0) - (b.live ? 1 : 0)
   )
   const count = candidates.length
   const prevDiffNode = new Int32Array(count)
@@ -126,31 +127,90 @@ function queryRightmostAtLeast(
   }
 }
 
-function isRefDescendant(
+function isDescendant(
   candidateNodeId: string,
   selfNodeId: string,
-  directRefParents: ReadonlyMap<string, string>
+  dispatchParents: ReadonlyMap<string, string>
 ): boolean {
-  let cur: string | undefined = directRefParents.get(candidateNodeId)
-  if (!cur) {
+  if (dispatchParents.size === 0) {
     return false
   }
-  const seen = new Set<string>()
-  while (cur && !seen.has(cur)) {
+  const firstParent = dispatchParents.get(candidateNodeId)
+  if (firstParent === undefined) {
+    return false
+  }
+  if (firstParent === selfNodeId) {
+    return true
+  }
+  let cur = dispatchParents.get(firstParent)
+  if (cur === undefined) {
+    return false
+  }
+  const seen = new Set<string>([candidateNodeId, firstParent])
+  while (cur !== undefined && !seen.has(cur)) {
     if (cur === selfNodeId) {
       return true
     }
     seen.add(cur)
-    cur = directRefParents.get(cur)
+    cur = dispatchParents.get(cur)
   }
   return false
+}
+
+function findRightmostLiveCandidate(
+  search: SessionSearchIndex,
+  upper: number,
+  selfNodeId: string,
+  childCreatedAt: number,
+  dispatchParents: ReadonlyMap<string, string>
+): SessionDispatchCandidate | null {
+  let limit = upper
+  while (limit >= 0) {
+    const idx = queryRightmostAtLeast(search.maxEndTimeTree, search.treeSize, limit, childCreatedAt)
+    if (idx < 0) {
+      return null
+    }
+    const candidate = search.candidates[idx]
+    if (candidate.nodeId === selfNodeId) {
+      limit = search.prevDiffNode[idx]
+      continue
+    }
+    if (isDescendant(candidate.nodeId, selfNodeId, dispatchParents)) {
+      limit = idx - 1
+      continue
+    }
+    return candidate
+  }
+  return null
+}
+
+function findRightmostCandidate(
+  search: SessionSearchIndex,
+  upper: number,
+  selfNodeId: string,
+  dispatchParents: ReadonlyMap<string, string>
+): SessionDispatchCandidate | null {
+  let cursor = upper
+  while (cursor >= 0) {
+    const candidate = search.candidates[cursor]
+    if (candidate.nodeId === selfNodeId) {
+      cursor = search.prevDiffNode[cursor]
+      continue
+    }
+    if (isDescendant(candidate.nodeId, selfNodeId, dispatchParents)) {
+      cursor -= 1
+      continue
+    }
+    return candidate
+  }
+  return null
 }
 
 export function pickSessionParent(
   search: SessionSearchIndex | undefined,
   selfNodeId: string,
   childCreatedAt: number,
-  directRefParents: ReadonlyMap<string, string>
+  dispatchParents: ReadonlyMap<string, string>
 ): SessionDispatchCandidate | null {
   if (!search) {
     return null
@@ -159,35 +219,8 @@ export function pickSessionParent(
   if (upper < 0) {
     return null
   }
-  let limit = upper
-  while (limit >= 0) {
-    const idx = queryRightmostAtLeast(search.maxEndTimeTree, search.treeSize, limit, childCreatedAt)
-    if (idx < 0) {
-      break
-    }
-    const candidate = search.candidates[idx]
-    if (candidate.nodeId === selfNodeId) {
-      limit = search.prevDiffNode[idx]
-      continue
-    }
-    if (isRefDescendant(candidate.nodeId, selfNodeId, directRefParents)) {
-      limit = idx - 1
-      continue
-    }
-    return candidate
-  }
-  let cursor = upper
-  while (cursor >= 0) {
-    const candidate = search.candidates[cursor]
-    if (candidate.nodeId === selfNodeId) {
-      cursor = search.prevDiffNode[cursor]
-      continue
-    }
-    if (isRefDescendant(candidate.nodeId, selfNodeId, directRefParents)) {
-      cursor -= 1
-      continue
-    }
-    return candidate
-  }
-  return null
+  return (
+    findRightmostLiveCandidate(search, upper, selfNodeId, childCreatedAt, dispatchParents) ??
+    findRightmostCandidate(search, upper, selfNodeId, dispatchParents)
+  )
 }

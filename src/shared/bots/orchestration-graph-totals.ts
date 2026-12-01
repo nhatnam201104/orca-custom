@@ -35,7 +35,9 @@ export function buildChildrenIndex(
     }
   }
   for (const list of childrenByParent.values()) {
-    list.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || compareText(a.id, b.id))
+    if (list.length > 1) {
+      list.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || compareText(a.id, b.id))
+    }
   }
   return childrenByParent
 }
@@ -84,21 +86,28 @@ function findActiveFailReviewIds(allNodes: ReadonlyMap<string, DraftNode>): Set<
   return activeFails
 }
 
+function makeOwnTotals(node: DraftNode, activeFailReviews: ReadonlySet<string>): SubtreeTotals {
+  const isDispatch = node.kind === 'worker' || node.kind === 'reviewer'
+  return {
+    running: isDispatch && isRunningStatus(node.status) ? 1 : 0,
+    attention:
+      isDispatch &&
+      (node.status === 'asking' || node.status === 'failed' || activeFailReviews.has(node.id))
+        ? 1
+        : 0,
+    dispatchCount: isDispatch ? 1 : 0,
+    maxPhaseIndex: isDispatch ? phaseIndexOf(node.phase) : null
+  }
+}
+
 function aggregateNodeTotals(
   node: DraftNode,
   children: readonly DraftNode[],
   totalsById: ReadonlyMap<string, SubtreeTotals>,
   activeFailReviews: ReadonlySet<string>
 ): SubtreeTotals {
-  const isDispatch = node.kind === 'worker' || node.kind === 'reviewer'
-  let running = isDispatch && isRunningStatus(node.status) ? 1 : 0
-  let attention =
-    isDispatch &&
-    (node.status === 'asking' || node.status === 'failed' || activeFailReviews.has(node.id))
-      ? 1
-      : 0
-  let dispatchCount = isDispatch ? 1 : 0
-  let maxPhaseIndex = isDispatch ? phaseIndexOf(node.phase) : null
+  const own = makeOwnTotals(node, activeFailReviews)
+  let { running, attention, dispatchCount, maxPhaseIndex } = own
 
   for (const child of children) {
     const childTotals = totalsById.get(child.id)
@@ -125,30 +134,34 @@ export function computeSubtreeTotals(
 ): Map<string, SubtreeTotals> {
   const activeFailReviews = findActiveFailReviewIds(allNodes)
   const totalsById = new Map<string, SubtreeTotals>()
-  const stackIds: string[] = [OWNER_NODE_ID]
+  const root = allNodes.get(OWNER_NODE_ID)
+  if (!root) {
+    return totalsById
+  }
+  const stackNodes: DraftNode[] = [root]
   const stackExpanded: boolean[] = [false]
 
-  while (stackIds.length > 0) {
-    const id = stackIds.pop()
+  while (stackNodes.length > 0) {
+    const node = stackNodes.pop()
     const expanded = stackExpanded.pop()
-    if (id === undefined) {
+    if (node === undefined) {
       continue
     }
-    const node = allNodes.get(id)
-    if (!node) {
+    const children = childrenByParent.get(node.id)
+    if (children === undefined) {
+      totalsById.set(node.id, makeOwnTotals(node, activeFailReviews))
       continue
     }
-    const children = childrenByParent.get(id) ?? []
     if (!expanded) {
-      stackIds.push(id)
+      stackNodes.push(node)
       stackExpanded.push(true)
       for (const child of children) {
-        stackIds.push(child.id)
+        stackNodes.push(child)
         stackExpanded.push(false)
       }
       continue
     }
-    totalsById.set(id, aggregateNodeTotals(node, children, totalsById, activeFailReviews))
+    totalsById.set(node.id, aggregateNodeTotals(node, children, totalsById, activeFailReviews))
   }
 
   return totalsById

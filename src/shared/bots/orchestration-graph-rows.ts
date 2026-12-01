@@ -61,7 +61,9 @@ function isBetterDuplicate(next: OrchestrationGraphRow, current: OrchestrationGr
   return compareText(canonicalRowKey(next), canonicalRowKey(current)) > 0
 }
 
-export function deduplicateRows(rows: readonly OrchestrationGraphRow[]): OrchestrationGraphRow[] {
+export function deduplicateRowsById(
+  rows: readonly OrchestrationGraphRow[]
+): Map<string, OrchestrationGraphRow> {
   const byId = new Map<string, OrchestrationGraphRow>()
   for (const row of rows) {
     const existing = byId.get(row.dispatchId)
@@ -69,7 +71,7 @@ export function deduplicateRows(rows: readonly OrchestrationGraphRow[]): Orchest
       byId.set(row.dispatchId, row)
     }
   }
-  return [...byId.values()].sort((a, b) => compareText(a.dispatchId, b.dispatchId))
+  return byId
 }
 
 function traceChainFromRow(
@@ -113,6 +115,19 @@ function traceChainFromRow(
   }
 }
 
+function isNewerTip(candidate: OrchestrationGraphRow, current: OrchestrationGraphRow): boolean {
+  const createdDiff = createdAtOf(candidate) - createdAtOf(current)
+  if (createdDiff !== 0) {
+    return createdDiff > 0
+  }
+  const activityDiff =
+    finiteTimestamp(candidate.lastActivityAt) - finiteTimestamp(current.lastActivityAt)
+  if (activityDiff !== 0) {
+    return activityDiff > 0
+  }
+  return compareText(candidate.dispatchId, current.dispatchId) > 0
+}
+
 function selectChainTip(members: readonly OrchestrationGraphRow[]): OrchestrationGraphRow {
   const nonLeaves = new Set<string>()
   for (const member of members) {
@@ -121,30 +136,39 @@ function selectChainTip(members: readonly OrchestrationGraphRow[]): Orchestratio
       nonLeaves.add(pred)
     }
   }
-  const leaves = members.filter((member) => !nonLeaves.has(member.dispatchId))
-  const pool = leaves.length > 0 ? leaves : members
-  return [...pool].sort(
-    (a, b) =>
-      createdAtOf(b) - createdAtOf(a) ||
-      finiteTimestamp(b.lastActivityAt) - finiteTimestamp(a.lastActivityAt) ||
-      compareText(b.dispatchId, a.dispatchId)
-  )[0]
+  let bestLeaf: OrchestrationGraphRow | undefined
+  let bestAny = members[0]
+  for (const member of members) {
+    if (isNewerTip(member, bestAny)) {
+      bestAny = member
+    }
+    if (!nonLeaves.has(member.dispatchId)) {
+      if (bestLeaf === undefined || isNewerTip(member, bestLeaf)) {
+        bestLeaf = member
+      }
+    }
+  }
+  return bestLeaf ?? bestAny
 }
 
-function collectTipLineage(
+function findInChainLineage<T>(
   tip: OrchestrationGraphRow,
-  memberById: ReadonlyMap<string, OrchestrationGraphRow>
-): OrchestrationGraphRow[] {
-  const lineage: OrchestrationGraphRow[] = []
+  memberById: ReadonlyMap<string, OrchestrationGraphRow>,
+  includeRetry: boolean,
+  pick: (row: OrchestrationGraphRow) => T | null
+): T | null {
   const seen = new Set<string>()
   let current: OrchestrationGraphRow | undefined = tip
   while (current && !seen.has(current.dispatchId)) {
+    const value = pick(current)
+    if (value !== null) {
+      return value
+    }
     seen.add(current.dispatchId)
-    lineage.push(current)
-    const predId = current.followUpOf ?? current.retryOf
+    const predId = includeRetry ? (current.followUpOf ?? current.retryOf) : current.followUpOf
     current = predId !== null ? memberById.get(predId) : undefined
   }
-  return lineage
+  return null
 }
 
 function buildChainSummary(
@@ -164,8 +188,10 @@ function buildChainSummary(
             compareText(a.dispatchId, b.dispatchId)
         )
   const latest = members.length === 1 ? members[0] : selectChainTip(members)
-  const memberById = new Map(members.map((member) => [member.dispatchId, member]))
-  const lineage = members.length === 1 ? members : collectTipLineage(latest, memberById)
+  const memberById = new Map<string, OrchestrationGraphRow>()
+  for (const member of members) {
+    memberById.set(member.dispatchId, member)
+  }
   return {
     id: rootId,
     nodeId: dispatchNodeId(rootId),
@@ -173,24 +199,54 @@ function buildChainSummary(
     latest,
     members,
     orderedFromRoot,
-    phase: lineage.find((entry) => entry.phase !== null)?.phase ?? null,
-    prUrl: lineage.find((entry) => entry.prUrl !== null)?.prUrl ?? null,
-    itemRef: lineage.find((entry) => entry.itemRef !== null)?.itemRef ?? null,
+    phase: latest.phase,
+    prUrl:
+      members.length === 1
+        ? latest.prUrl
+        : findInChainLineage(latest, memberById, false, (row) => row.prUrl),
+    itemRef:
+      members.length === 1
+        ? latest.itemRef
+        : findInChainLineage(latest, memberById, true, (row) => row.itemRef),
     brokenCycle: false
   }
 }
 
-function groupNonCyclicRows(
-  rows: readonly OrchestrationGraphRow[],
+function buildSingleRowSummary(row: OrchestrationGraphRow, brokenCycle: boolean): ChainSummary {
+  const single = [row]
+  return {
+    id: row.dispatchId,
+    nodeId: dispatchNodeId(row.dispatchId),
+    root: row,
+    latest: row,
+    members: single,
+    orderedFromRoot: single,
+    phase: row.phase,
+    prUrl: row.prUrl,
+    itemRef: row.itemRef,
+    brokenCycle
+  }
+}
+
+function partitionRowsForChains(
+  rowsById: ReadonlyMap<string, OrchestrationGraphRow>,
   brokenCycleIds: ReadonlySet<string>,
-  rootOf: ReadonlyMap<string, string>
+  rootOf: ReadonlyMap<string, string>,
+  chains: ChainSummary[],
+  chainNodeByDispatchId: Map<string, string>
 ): Map<string, OrchestrationGraphRow[]> {
   const grouped = new Map<string, OrchestrationGraphRow[]>()
-  for (const row of rows) {
+  for (const row of rowsById.values()) {
     if (brokenCycleIds.has(row.dispatchId)) {
       continue
     }
-    const rootId = rootOf.get(row.dispatchId) ?? row.dispatchId
+    const rootId = rootOf.get(row.dispatchId)
+    if (rootId === undefined) {
+      const summary = buildSingleRowSummary(row, false)
+      chainNodeByDispatchId.set(row.dispatchId, summary.nodeId)
+      chains.push(summary)
+      continue
+    }
     const bucket = grouped.get(rootId)
     if (bucket) {
       bucket.push(row)
@@ -201,45 +257,50 @@ function groupNonCyclicRows(
   return grouped
 }
 
-function buildBrokenCycleSummary(row: OrchestrationGraphRow): ChainSummary {
-  return {
-    id: row.dispatchId,
-    nodeId: dispatchNodeId(row.dispatchId),
-    root: row,
-    latest: row,
-    members: [row],
-    orderedFromRoot: [row],
-    phase: row.phase,
-    prUrl: row.prUrl,
-    itemRef: row.itemRef,
-    brokenCycle: true
+function appendBrokenCycleSummaries(
+  brokenCycleIds: ReadonlySet<string>,
+  rowsById: ReadonlyMap<string, OrchestrationGraphRow>,
+  chains: ChainSummary[],
+  chainNodeByDispatchId: Map<string, string>
+): void {
+  for (const id of [...brokenCycleIds].sort(compareText)) {
+    const row = rowsById.get(id)
+    if (!row) {
+      continue
+    }
+    const summary = buildSingleRowSummary(row, true)
+    chainNodeByDispatchId.set(row.dispatchId, summary.nodeId)
+    chains.push(summary)
   }
 }
 
-export function collapseChains(rows: readonly OrchestrationGraphRow[]): {
+export function collapseChains(rowsById: ReadonlyMap<string, OrchestrationGraphRow>): {
   chains: ChainSummary[]
   chainNodeByDispatchId: Map<string, string>
 } {
-  const rowsById = new Map(rows.map((row) => [row.dispatchId, row]))
   const brokenCycleIds = new Set<string>()
   const rootOf = new Map<string, string>()
   const depthInChain = new Map<string, number>()
 
-  for (const row of rows) {
-    if (row.followUpOf === null && row.retryOf === null) {
-      rootOf.set(row.dispatchId, row.dispatchId)
-      depthInChain.set(row.dispatchId, 0)
-      continue
-    }
-    if (!rootOf.has(row.dispatchId) && !brokenCycleIds.has(row.dispatchId)) {
+  for (const row of rowsById.values()) {
+    if (
+      (row.followUpOf !== null || row.retryOf !== null) &&
+      !rootOf.has(row.dispatchId) &&
+      !brokenCycleIds.has(row.dispatchId)
+    ) {
       traceChainFromRow(row, rowsById, brokenCycleIds, rootOf, depthInChain)
     }
   }
 
-  const grouped = groupNonCyclicRows(rows, brokenCycleIds, rootOf)
   const chainNodeByDispatchId = new Map<string, string>()
   const chains: ChainSummary[] = []
-
+  const grouped = partitionRowsForChains(
+    rowsById,
+    brokenCycleIds,
+    rootOf,
+    chains,
+    chainNodeByDispatchId
+  )
   for (const [rootId, members] of grouped) {
     const summary = buildChainSummary(rootId, members, rowsById, depthInChain)
     for (const member of members) {
@@ -247,16 +308,6 @@ export function collapseChains(rows: readonly OrchestrationGraphRow[]): {
     }
     chains.push(summary)
   }
-
-  for (const id of [...brokenCycleIds].sort(compareText)) {
-    const row = rowsById.get(id)
-    if (!row) {
-      continue
-    }
-    const summary = buildBrokenCycleSummary(row)
-    chainNodeByDispatchId.set(row.dispatchId, summary.nodeId)
-    chains.push(summary)
-  }
-
+  appendBrokenCycleSummaries(brokenCycleIds, rowsById, chains, chainNodeByDispatchId)
   return { chains, chainNodeByDispatchId }
 }

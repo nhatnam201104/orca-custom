@@ -528,6 +528,123 @@ describe('buildOrchestrationGraph chains, cycles, and session resolution', () =>
     expect(byIdB.get(dispatchNodeId('w-child'))?.parentId).toBe(dispatchNodeId('w-parent'))
   })
 
+  it('resolves chain parent from the single earliest member with creator info and rejects self or descendant session parents', () => {
+    const graphConsistentMember = buildOrchestrationGraph({
+      bots: [makeBot()],
+      chats: [makeChat({ id: 'chat-1', liveSessionId: 'chat-live-1' })],
+      rows: [
+        makeRow({
+          dispatchId: 'w-other',
+          creatorSessionId: 'chat-1',
+          state: 'completed',
+          createdAt: 50,
+          lastActivityAt: 60
+        }),
+        makeRow({
+          dispatchId: 'ch-root',
+          creatorDispatchId: null,
+          creatorSessionId: 'chat-live-1',
+          state: 'failed',
+          createdAt: 100,
+          lastActivityAt: 110
+        }),
+        makeRow({
+          dispatchId: 'ch-retry',
+          retryOf: 'ch-root',
+          creatorDispatchId: 'w-other',
+          creatorSessionId: 'chat-live-1',
+          state: 'working',
+          createdAt: 300,
+          lastActivityAt: 350
+        })
+      ]
+    })
+    expect(
+      graphConsistentMember.nodes.find((n) => n.id === dispatchNodeId('ch-root'))?.parentId
+    ).toBe(chatNodeId('chat-1'))
+
+    const graphLiveChatAndDescendant = buildOrchestrationGraph({
+      bots: [makeBot()],
+      chats: [makeChat({ id: 'chat-1', liveSessionId: 'chat-live-1' })],
+      rows: [
+        makeRow({
+          dispatchId: 'p-real',
+          creatorSessionId: 'chat-1',
+          assigneeSessionId: 'sess-0',
+          state: 'working',
+          createdAt: 50,
+          lastActivityAt: 600
+        }),
+        makeRow({
+          dispatchId: 'w-parent',
+          creatorSessionId: 'sess-0',
+          assigneeSessionId: 'sess-p',
+          state: 'working',
+          createdAt: 500,
+          lastActivityAt: 600
+        }),
+        makeRow({
+          dispatchId: 'w-mid',
+          creatorDispatchId: 'w-parent',
+          creatorSessionId: null,
+          assigneeSessionId: 'sess-mid',
+          state: 'working',
+          createdAt: 300,
+          lastActivityAt: 600
+        }),
+        makeRow({
+          dispatchId: 'w-grandchild',
+          creatorDispatchId: null,
+          creatorSessionId: 'sess-mid',
+          assigneeSessionId: 'sess-0',
+          state: 'working',
+          createdAt: 400,
+          lastActivityAt: 600
+        }),
+        makeRow({
+          dispatchId: 'w-live-parent',
+          creatorSessionId: 'chat-live-1',
+          assigneeSessionId: 'sess-lp',
+          state: 'working',
+          createdAt: 1000,
+          lastActivityAt: 1100
+        }),
+        makeRow({
+          dispatchId: 'w-live-child',
+          creatorSessionId: 'sess-lp',
+          assigneeSessionId: 'chat-live-1',
+          state: 'working',
+          createdAt: 1000,
+          lastActivityAt: 1050
+        }),
+        makeRow({
+          dispatchId: 'w-self-root',
+          creatorSessionId: 'sess-self-loop',
+          assigneeSessionId: null,
+          state: 'failed',
+          createdAt: 200,
+          lastActivityAt: 210
+        }),
+        makeRow({
+          dispatchId: 'w-self-retry',
+          retryOf: 'w-self-root',
+          creatorSessionId: null,
+          assigneeSessionId: 'sess-self-loop',
+          state: 'working',
+          createdAt: 100,
+          lastActivityAt: 250
+        })
+      ]
+    })
+    const byId = new Map(graphLiveChatAndDescendant.nodes.map((n) => [n.id, n]))
+    expect(byId.get(dispatchNodeId('w-parent'))?.parentId).toBe(dispatchNodeId('p-real'))
+    expect(byId.get(dispatchNodeId('w-mid'))?.parentId).toBe(dispatchNodeId('w-parent'))
+    expect(byId.get(dispatchNodeId('w-grandchild'))?.parentId).toBe(dispatchNodeId('w-mid'))
+    expect(byId.get(dispatchNodeId('w-live-parent'))?.parentId).toBe(chatNodeId('chat-1'))
+    expect(byId.get(dispatchNodeId('w-live-child'))?.parentId).toBe(dispatchNodeId('w-live-parent'))
+    expect(byId.get(dispatchNodeId('w-self-root'))?.parentId).toBe(UNKNOWN_PARENT_NODE_ID)
+  })
+
   it('picks the most recently created leaf across branching retries without bleeding fields from dead sibling branches', () => {
     const graph = buildOrchestrationGraph({
       bots: [makeBot()],
@@ -539,7 +656,8 @@ describe('buildOrchestrationGraph chains, cycles, and session resolution', () =>
           state: 'failed',
           createdAt: 100,
           lastActivityAt: 150,
-          phase: 'spec'
+          phase: 'spec',
+          prUrl: 'https://example/pr/stale-root'
         }),
         makeRow({
           dispatchId: 'bA-1',
@@ -558,6 +676,8 @@ describe('buildOrchestrationGraph chains, cycles, and session resolution', () =>
           createdAt: 300,
           lastActivityAt: 350,
           phase: 'review',
+          progressNote: 'Abandoned branch note',
+          pendingQuestion: 'Stale branch question?',
           prUrl: 'https://example/pr/abandoned-branch-a'
         }),
         makeRow({
@@ -568,18 +688,92 @@ describe('buildOrchestrationGraph chains, cycles, and session resolution', () =>
           createdAt: 500,
           lastActivityAt: 600,
           phase: 'code',
+          progressNote: 'Active branch note',
+          pendingQuestion: null,
           prUrl: null
+        }),
+        makeRow({
+          dispatchId: 'eq-0',
+          creatorSessionId: 'chat-1',
+          state: 'failed',
+          createdAt: 100,
+          lastActivityAt: 120,
+          phase: 'spec'
+        }),
+        makeRow({
+          dispatchId: 'eq-old',
+          retryOf: 'eq-0',
+          creatorSessionId: 'chat-1',
+          state: 'failed',
+          createdAt: 200,
+          lastActivityAt: 900,
+          phase: 'review',
+          progressNote: 'Old late teardown',
+          pendingQuestion: 'Old question?',
+          prUrl: 'https://example/pr/closed-old'
+        }),
+        makeRow({
+          dispatchId: 'eq-new',
+          retryOf: 'eq-0',
+          creatorSessionId: 'chat-1',
+          state: 'working',
+          createdAt: 500,
+          lastActivityAt: 600,
+          phase: null,
+          progressNote: 'Fresh retry working',
+          pendingQuestion: null,
+          prUrl: null
+        }),
+        makeRow({
+          dispatchId: 'tie-0',
+          creatorSessionId: 'chat-1',
+          state: 'failed',
+          createdAt: 100,
+          lastActivityAt: 100
+        }),
+        makeRow({
+          dispatchId: 'tie-a',
+          retryOf: 'tie-0',
+          creatorSessionId: 'chat-1',
+          state: 'failed',
+          createdAt: 300,
+          lastActivityAt: 400
+        }),
+        makeRow({
+          dispatchId: 'tie-b',
+          retryOf: 'tie-0',
+          creatorSessionId: 'chat-1',
+          state: 'completed',
+          createdAt: 300,
+          lastActivityAt: 450
         })
       ]
     })
-    const node = graph.nodes.find((n) => n.id === dispatchNodeId('r0'))
-    expect(node?.attempts).toBe(4)
-    expect(node?.latestDispatchId).toBe('bB-1')
-    expect(node?.status).toBe('working')
-    expect(node?.phase).toBe('code')
-    expect(node?.prUrl).toBeNull()
-    expect(node?.aggregates.running).toBe(1)
-    expect(node?.aggregates.attention).toBe(0)
+    const byId = new Map(graph.nodes.map((n) => [n.id, n]))
+    const asymNode = byId.get(dispatchNodeId('r0'))
+    expect(asymNode?.attempts).toBe(4)
+    expect(asymNode?.latestDispatchId).toBe('bB-1')
+    expect(asymNode?.status).toBe('working')
+    expect(asymNode?.phase).toBe('code')
+    expect(asymNode?.progressNote).toBe('Active branch note')
+    expect(asymNode?.pendingQuestion).toBeNull()
+    expect(asymNode?.prUrl).toBeNull()
+    expect(asymNode?.aggregates.running).toBe(1)
+    expect(asymNode?.aggregates.attention).toBe(0)
+
+    const eqNode = byId.get(dispatchNodeId('eq-0'))
+    expect(eqNode?.attempts).toBe(3)
+    expect(eqNode?.latestDispatchId).toBe('eq-new')
+    expect(eqNode?.status).toBe('working')
+    expect(eqNode?.phase).toBeNull()
+    expect(eqNode?.progressNote).toBe('Fresh retry working')
+    expect(eqNode?.pendingQuestion).toBeNull()
+    expect(eqNode?.prUrl).toBeNull()
+
+    const tieNode = byId.get(dispatchNodeId('tie-0'))
+    expect(tieNode?.attempts).toBe(3)
+    expect(tieNode?.latestDispatchId).toBe('tie-b')
+    expect(tieNode?.status).toBe('completed')
   })
 
   it('handles 50k persistent-session rows under 500ms', () => {

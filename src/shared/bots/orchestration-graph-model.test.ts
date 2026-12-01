@@ -121,25 +121,43 @@ describe('buildOrchestrationGraph', () => {
     expect(graph.nodes.filter((node) => node.kind === 'chat').length).toBe(3)
   })
 
-  it('keeps node ids injective across raw ids with colons, percents, empty strings, and unicode', () => {
-    const rawIds = [
+  it('keeps node ids injective across a property-style corpus of colons, percents, empty strings, synthetic markers, and unicode', () => {
+    const tokens = [
       '',
-      'empty:b1',
+      ':',
+      '::',
+      '%',
+      '%3A',
+      '%23',
+      '%25',
+      '#dup:1',
       '#empty:b1',
+      'empty:b1',
+      'owner',
+      'unknown-parent',
       'team',
-      'team:1',
-      'team#dup:1',
-      'team%3A1',
-      'orca_session_id:50c07c6d',
-      'cà phê ☕'
+      '1',
+      'cà phê',
+      '☕',
+      '🚀',
+      '日本語'
     ]
-    const botOutputs = rawIds.map((id) => botNodeId(id))
-    const chatOutputs = rawIds.map((id) => chatNodeId(id))
-    const dispatchOutputs = rawIds.map((id) => dispatchNodeId(id))
-
-    expect(new Set([...botOutputs, ...chatOutputs, ...dispatchOutputs]).size).toBe(
-      rawIds.length * 3
-    )
+    const rawIdSet = new Set<string>(tokens)
+    for (const left of tokens) {
+      for (const right of tokens) {
+        rawIdSet.add(`${left}${right}`)
+      }
+    }
+    const rawIds = [...rawIdSet]
+    const allEncoded = new Set<string>([OWNER_NODE_ID, UNKNOWN_PARENT_NODE_ID])
+    for (const raw of rawIds) {
+      for (const encoded of [botNodeId(raw), chatNodeId(raw), dispatchNodeId(raw)]) {
+        expect(encoded.includes('#')).toBe(false)
+        expect(allEncoded.has(encoded)).toBe(false)
+        allEncoded.add(encoded)
+      }
+    }
+    expect(allEncoded.size).toBe(rawIds.length * 3 + 2)
 
     const graph = buildOrchestrationGraph({
       bots: [
@@ -147,27 +165,44 @@ describe('buildOrchestrationGraph', () => {
         makeBot({ id: 'team', name: 'Team Primary' }),
         makeBot({ id: 'team', name: 'Team Duplicate' }),
         makeBot({ id: 'team:1', name: 'Team Colon One' }),
-        makeBot({ id: 'team%3A1', name: 'Team Percent' })
+        makeBot({ id: 'team#dup:1', name: 'Team Hash Dup' }),
+        makeBot({ id: 'team%3A1', name: 'Team Percent' }),
+        makeBot({ id: '日本語:1%25', name: 'Unicode Colon Bot' })
       ],
       chats: [
-        makeChat({ id: '', botId: 'b1', title: 'Unstarted Home' }),
+        makeChat({ id: '', botId: 'b1', title: 'Unstarted Home A' }),
+        makeChat({ id: '', botId: 'b1', title: 'Unstarted Home B' }),
         makeChat({ id: 'empty:b1', botId: 'b1', title: 'Real Colon Chat' }),
+        makeChat({ id: '#empty:b1', botId: 'b1', title: 'Hash Empty Chat' }),
+        makeChat({ id: '%23empty%3Ab1', botId: 'b1', title: 'Encoded Empty Chat' }),
         makeChat({ id: 'c-colon', botId: 'team:1', title: 'Colon Bot Chat' }),
-        makeChat({ id: 'cà phê ☕', botId: 'team%3A1', title: 'Unicode Chat' })
+        makeChat({ id: 'c-hash', botId: 'team#dup:1', title: 'Hash Bot Chat' }),
+        makeChat({ id: 'cà phê ☕', botId: 'team%3A1', title: 'Unicode Chat' }),
+        makeChat({ id: '🚀:100%', botId: '日本語:1%25', title: 'Emoji Percent Chat' })
       ],
       rows: [
         makeRow({ dispatchId: 'w-colon', creatorSessionId: 'empty:b1', state: 'working' }),
-        makeRow({ dispatchId: 'w-uni', creatorSessionId: 'cà phê ☕', state: 'completed' })
+        makeRow({ dispatchId: 'w:hash#dup:1', creatorSessionId: '#empty:b1', state: 'completed' }),
+        makeRow({ dispatchId: 'w-uni', creatorSessionId: 'cà phê ☕', state: 'completed' }),
+        makeRow({ dispatchId: 'w-emoji%', creatorSessionId: '🚀:100%', state: 'working' })
       ]
     })
 
     const byId = new Map(graph.nodes.map((node) => [node.id, node]))
+    expect(byId.size).toBe(graph.nodes.length)
     expect(byId.get(chatNodeId('empty:b1'))?.label).toBe('Real Colon Chat')
+    expect(byId.get(chatNodeId('#empty:b1'))?.label).toBe('Hash Empty Chat')
+    expect(byId.get(chatNodeId('%23empty%3Ab1'))?.label).toBe('Encoded Empty Chat')
     expect(byId.get(dispatchNodeId('w-colon'))?.parentId).toBe(chatNodeId('empty:b1'))
+    expect(byId.get(dispatchNodeId('w:hash#dup:1'))?.parentId).toBe(chatNodeId('#empty:b1'))
     expect(byId.get(botNodeId('team:1'))?.label).toBe('Team Colon One')
+    expect(byId.get(botNodeId('team#dup:1'))?.label).toBe('Team Hash Dup')
     expect(byId.get(chatNodeId('c-colon'))?.parentId).toBe(botNodeId('team:1'))
+    expect(byId.get(chatNodeId('c-hash'))?.parentId).toBe(botNodeId('team#dup:1'))
     expect(byId.get(chatNodeId('cà phê ☕'))?.parentId).toBe(botNodeId('team%3A1'))
     expect(byId.get(dispatchNodeId('w-uni'))?.parentId).toBe(chatNodeId('cà phê ☕'))
+    expect(byId.get(chatNodeId('🚀:100%'))?.parentId).toBe(botNodeId('日本語:1%25'))
+    expect(byId.get(dispatchNodeId('w-emoji%'))?.parentId).toBe(chatNodeId('🚀:100%'))
   })
 
   it('attaches reviewer rows, clears earlier fail with later pass on same author chain, and limits attention to asking/failed/latest-completed-fail', () => {
