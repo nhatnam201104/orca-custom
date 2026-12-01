@@ -6,30 +6,9 @@ import {
   type OrchestrationGraph,
   type OrchestrationGraphInput,
   type OrchestrationGraphRow,
-  type OrchestrationGraphRowState,
-  type OrchestrationPhase,
-  type OrchestrationReviewVerdict
+  type OrchestrationGraphRowState
 } from '../../../../../shared/bots/orchestration-graph-model'
 import { emptyChatNodeId } from '../../../../../shared/bots/orchestration-graph-types'
-
-type OptionalS1WorkerFields = BotChatTreeWorker & {
-  creatorDispatchId?: string | null
-  creatorSessionId?: string | null
-  assigneeSessionId?: string | null
-  depth?: number
-  role?: string | null
-  model?: string | null
-  phase?: OrchestrationPhase | null
-  reviewOfDispatchId?: string | null
-  reviewVerdict?: OrchestrationReviewVerdict | null
-  followUpOf?: string | null
-  retryOf?: string | null
-  progressNote?: string | null
-  lastActivityAt?: number
-  pendingQuestion?: string | boolean | null
-  itemRef?: string | null
-  prUrl?: string | null
-}
 
 function mapChatWorkerState(state: BotChatTreeWorker['state']): OrchestrationGraphRowState {
   switch (state) {
@@ -47,38 +26,46 @@ function mapChatWorkerState(state: BotChatTreeWorker['state']): OrchestrationGra
   }
 }
 
+export function chatTreeWorkerRowId(worker: BotChatTreeWorker): string {
+  return worker.dispatchId ?? worker.key
+}
+
+function toGraphRow(worker: BotChatTreeWorker): OrchestrationGraphRow {
+  return {
+    dispatchId: chatTreeWorkerRowId(worker),
+    creatorDispatchId: worker.creatorDispatchId ?? null,
+    creatorSessionId: worker.creatorSessionId ?? null,
+    assigneeSessionId: worker.assigneeSessionId ?? null,
+    depth: worker.depth,
+    agent: worker.agent ?? null,
+    model: worker.model,
+    state: mapChatWorkerState(worker.state),
+    title: worker.title,
+    progressNote: worker.progressNote,
+    createdAt: worker.createdAt,
+    lastActivityAt: worker.lastActivityAt,
+    phase: worker.phase ?? null,
+    reviewOfDispatchId: worker.reviewOfDispatchId ?? null,
+    reviewVerdict: worker.reviewVerdict ?? null,
+    itemRef: worker.itemRef ?? null,
+    prUrl: worker.prUrl ?? null,
+    pendingQuestion: worker.state === 'needs-you' ? (worker.pendingQuestion ?? null) : null,
+    followUpOf: worker.followUpOf ?? null,
+    retryOf: worker.retryOf ?? null
+  }
+}
+
 export function botChatTreeToOrchestrationInput(
   bot: Pick<Bot, 'id' | 'name' | 'agent'>,
   chats: readonly BotChatTreeChat[]
 ): OrchestrationGraphInput {
   const rows: OrchestrationGraphRow[] = []
   for (const chat of chats) {
-    for (const worker of [...chat.running, ...chat.finished]) {
-      const s1: OptionalS1WorkerFields = worker
-      const dispatchId = worker.dispatchId ?? worker.key
-      rows.push({
-        dispatchId,
-        creatorDispatchId: s1.creatorDispatchId ?? null,
-        creatorSessionId: s1.creatorSessionId ?? chat.chatId,
-        assigneeSessionId: s1.assigneeSessionId ?? null,
-        depth: s1.depth ?? 1,
-        role: s1.role ?? null,
-        agent: worker.agent ?? null,
-        model: s1.model ?? null,
-        state: mapChatWorkerState(worker.state),
-        title: worker.title,
-        progressNote: s1.progressNote ?? worker.summary ?? null,
-        createdAt: worker.startedAt,
-        lastActivityAt: s1.lastActivityAt ?? worker.settledAt ?? worker.startedAt,
-        phase: s1.phase ?? null,
-        reviewOfDispatchId: s1.reviewOfDispatchId ?? null,
-        reviewVerdict: s1.reviewVerdict ?? null,
-        itemRef: s1.itemRef ?? null,
-        prUrl: s1.prUrl ?? null,
-        pendingQuestion: worker.state === 'needs-you' ? (s1.pendingQuestion ?? true) : null,
-        followUpOf: s1.followUpOf ?? null,
-        retryOf: s1.retryOf ?? null
-      })
+    for (const worker of chat.running) {
+      rows.push(toGraphRow(worker))
+    }
+    for (const worker of chat.finished) {
+      rows.push(toGraphRow(worker))
     }
   }
   return {
@@ -91,6 +78,40 @@ export function botChatTreeToOrchestrationInput(
     })),
     rows
   }
+}
+
+export function indexChatTreeWorkers(
+  chats: readonly BotChatTreeChat[]
+): Map<string, BotChatTreeWorker> {
+  const index = new Map<string, BotChatTreeWorker>()
+  for (const chat of chats) {
+    for (const worker of chat.running) {
+      index.set(chatTreeWorkerRowId(worker), worker)
+    }
+    for (const worker of chat.finished) {
+      index.set(chatTreeWorkerRowId(worker), worker)
+    }
+  }
+  return index
+}
+
+export function collectChatTreeWorkerChain(
+  index: ReadonlyMap<string, BotChatTreeWorker>,
+  tipDispatchId: string | null
+): BotChatTreeWorker[] {
+  const chain: BotChatTreeWorker[] = []
+  const seen = new Set<string>()
+  let id = tipDispatchId
+  while (id !== null && !seen.has(id)) {
+    const row = index.get(id)
+    if (!row) {
+      break
+    }
+    seen.add(id)
+    chain.push(row)
+    id = row.followUpOf ?? row.retryOf ?? null
+  }
+  return chain.toReversed()
 }
 
 export function applyBotChatTreeLiveState(

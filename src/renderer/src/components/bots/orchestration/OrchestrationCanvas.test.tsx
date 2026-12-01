@@ -414,14 +414,19 @@ describe('OrchestrationCanvas', () => {
   })
 
   it('maps asking-bot workers to working (never asking/attention) and treats chat live=needs-you as attention', () => {
-    const askingBotWorker: BotChatTreeChat['running'][number] & { pendingQuestion: string } = {
+    const askingBotWorker: BotChatTreeChat['running'][number] = {
       key: 'w-ask-bot',
       dispatchId: 'w-ask-bot',
       title: 'Waiting on bot lead',
       state: 'asking-bot',
       startedAt: FIXED_NOW - 60_000,
+      createdAt: FIXED_NOW - 61_000,
+      lastActivityAt: FIXED_NOW - 30_000,
+      progressNote: null,
+      model: null,
+      depth: 1,
       agent: 'claude',
-      pendingQuestion: 'Internal question for bot'
+      pendingQuestion: true
     }
     const chats: BotChatTreeChat[] = [
       {
@@ -455,6 +460,11 @@ describe('OrchestrationCanvas', () => {
             title: 'Already done',
             state: 'done',
             startedAt: FIXED_NOW - 120_000,
+            createdAt: FIXED_NOW - 121_000,
+            lastActivityAt: FIXED_NOW - 60_000,
+            progressNote: null,
+            model: null,
+            depth: 1,
             settledAt: FIXED_NOW - 60_000,
             agent: 'claude'
           }
