@@ -6,7 +6,7 @@ import { deliverMswInstructions } from '../acp/launch/acp-instructions'
 import { agentSessionSetupFor } from '../../shared/agent-session/lifecycle/launch/agent-session-setup-commands'
 import type { StructuredAgentSessionHistory } from '../native-chat/conversation-adoption/structured-agent-cli-conversations'
 
-// MSW has no terminal sessions, and its bridge cannot reopen a conversation (`loadSession: false`).
+// MSW has no terminal sessions; its bridge reopens chats itself over ACP `session/load`.
 const MSW_SESSION_HISTORY: StructuredAgentSessionHistory = {
   rowAgents: [],
   rowSessionId: (link) => link.handle.nativeId,

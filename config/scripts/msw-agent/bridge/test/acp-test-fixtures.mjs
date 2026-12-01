@@ -2,6 +2,7 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { runTurn } from '../src/acp/turn-runner.mjs'
 import { createBridge } from '../src/acp/bridge.mjs'
+import { createMemorySessionStore } from '../src/session-store.mjs'
 
 // An absolute working directory on any host (the bridge rejects relative cwd values).
 export const PROJ_DIR = resolve(tmpdir(), 'proj')
@@ -100,7 +101,13 @@ export const turn = (h, extra = {}) =>
 
 export const tick = () => new Promise((r) => setTimeout(r, 10))
 
-export function bridgeWith({ loggedIn = true, engineError, streamFactory, apiExtra = {} } = {}) {
+export function bridgeWith({
+  loggedIn = true,
+  engineError,
+  streamFactory,
+  apiExtra = {},
+  sessionStore = createMemorySessionStore()
+} = {}) {
   const created = []
   const api = {
     status: async () => ({
@@ -130,6 +137,7 @@ export function bridgeWith({ loggedIn = true, engineError, streamFactory, apiExt
     },
     apiFactory: () => api,
     ...(streamFactory ? { streamFactory } : {}),
+    sessionStore,
     log: () => {},
     env: {}
   })

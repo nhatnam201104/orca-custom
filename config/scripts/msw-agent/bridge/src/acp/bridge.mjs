@@ -12,6 +12,7 @@ import { ACCESS_MODES, createMswApi } from './msw-api.mjs'
 import { EventStream } from './event-stream.mjs'
 import { promptToMswContent } from './event-mapper.mjs'
 import { runTurn } from './turn-runner.mjs'
+import { createFileSessionStore } from '../session-store.mjs'
 
 export const AUTH_METHOD_ID = 'msw-login'
 export const MODEL_CONFIG_ID = 'model'
@@ -154,6 +155,7 @@ export function createBridge({
   hasLoginToken = defaultHasLoginToken,
   apiFactory = createMswApi,
   streamFactory = (url, sessionApiKey) => new EventStream(url, { sessionApiKey }),
+  sessionStore = createFileSessionStore(),
   log = (msg) => process.stderr.write(`[msw-acp] ${msg}\n`),
   env = process.env
 } = {}) {
@@ -171,12 +173,33 @@ export function createBridge({
     return s
   }
 
+  /** Persist what a new process needs to reopen this chat; a store failure must not break the chat. */
+  function remember(s) {
+    if (!s.conversationId) {
+      return
+    }
+    try {
+      sessionStore.put(s.id, { cwd: s.cwd, conversationId: s.conversationId, mode: s.mode })
+    } catch (err) {
+      log(`could not save session ${s.id}: ${err.message}`)
+    }
+  }
+
+  function closeSession({ sessionId }) {
+    const s = sessions.get(sessionId)
+    s?.turn?.abort()
+    s?.stream?.close()
+    sessions.delete(sessionId)
+    return {}
+  }
+
   async function ensureConversation(s) {
     if (!s.conversationId) {
       // Record the id first: if the stream fails below, a retry reuses this conversation
       // instead of leaving another empty one in the MSW app.
       s.conversationId = (await getApi().createConversation({ workingDir: s.cwd, mode: s.mode })).id
       log(`session ${s.id} -> MSW conversation ${s.conversationId}`)
+      remember(s)
     }
     if (s.stream) {
       return
@@ -235,6 +258,7 @@ export function createBridge({
       await getApi().applyAccessMode(s.conversationId, modeId)
     } // apply first: stay in sync on failure
     s.mode = modeId
+    remember(s)
   }
 
   return {
@@ -252,7 +276,7 @@ export function createBridge({
         protocolVersion: 1,
         agentInfo: { name: 'msw-agent', title: 'MSW Agent', version },
         agentCapabilities: {
-          loadSession: false,
+          loadSession: true,
           promptCapabilities: { image: true, embeddedContext: true },
           sessionCapabilities: { delete: {}, close: {} } // the bridge implements session/delete and session/close
         },
@@ -317,6 +341,58 @@ export function createBridge({
         sessionId: id,
         modes: { currentModeId: DEFAULT_MODE, availableModes: MODES },
         ...configPayload(DEFAULT_MODE, lastModels)
+      }
+    },
+
+    /**
+     * Reopen a chat from an earlier bridge process on its MSW conversation. MSW keeps the history and
+     * Orca its own transcript, so nothing is replayed. The event stream opens now so MSW's resend of
+     * past events is drained before the next prompt subscribes.
+     */
+    async loadSession({ sessionId, cwd }) {
+      let s = sessions.get(sessionId)
+      if (!s) {
+        const record = sessionStore.get(sessionId)
+        if (!record) {
+          throw sessionNotFound(sessionId)
+        }
+        if (!hasLoginToken()) {
+          throw authRequired()
+        }
+        try {
+          await ensureEngine({ onStatus: log })
+        } catch (err) {
+          throw new BridgeError(-32603, `Could not start the MSW engine: ${err.message}`)
+        }
+        s = {
+          id: sessionId,
+          cwd: typeof cwd === 'string' && isAbsolute(cwd) ? cwd : record.cwd,
+          mode: ACCESS_MODES[record.mode] ? record.mode : DEFAULT_MODE,
+          conversationId: record.conversationId,
+          stream: null,
+          turn: null,
+          turnDone: null,
+          alwaysAllowed: new Set()
+        }
+        sessions.set(sessionId, s)
+        try {
+          await ensureConversation(s)
+        } catch (err) {
+          sessions.delete(sessionId)
+          throw new BridgeError(
+            -32002,
+            `Could not reopen MSW conversation ${record.conversationId}: ${err.message}`
+          )
+        }
+      }
+      lastModels = modelOptions(
+        await getApi()
+          .status()
+          .catch(() => null)
+      )
+      return {
+        modes: { currentModeId: s.mode, availableModes: MODES },
+        ...configPayload(s.mode, lastModels)
       }
     },
 
@@ -387,12 +463,17 @@ export function createBridge({
       return {}
     },
 
-    closeSession({ sessionId }) {
-      const s = sessions.get(sessionId)
-      s?.turn?.abort()
-      s?.stream?.close()
-      sessions.delete(sessionId)
-      return {}
+    closeSession,
+
+    /** Forget the chat for good: unlike close, it can no longer be reopened. The MSW conversation stays. */
+    deleteSession({ sessionId }) {
+      const result = closeSession({ sessionId })
+      try {
+        sessionStore.remove(sessionId)
+      } catch (err) {
+        log(`could not forget session ${sessionId}: ${err.message}`)
+      }
+      return result
     },
 
     /**

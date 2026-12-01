@@ -63,12 +63,16 @@ export function serveAcp({
       guard((ctx) => bridge.setConfigOption(ctx.params))
     )
     .onRequest(
+      'session/load',
+      guard((ctx) => bridge.loadSession(ctx.params))
+    )
+    .onRequest(
       'session/close',
       guard((ctx) => bridge.closeSession(ctx.params))
     )
     .onRequest(
       'session/delete',
-      guard((ctx) => bridge.closeSession(ctx.params))
+      guard((ctx) => bridge.deleteSession(ctx.params))
     )
     // Unstable ACP method some clients still send; not in the stable spec table, so it needs a parser.
     .onRequest(
