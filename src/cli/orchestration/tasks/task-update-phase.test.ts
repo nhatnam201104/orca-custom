@@ -7,14 +7,22 @@ import { ORCHESTRATION_WORKER_REVIEW_VERDICTS } from '../../../shared/orchestrat
 
 const CAPABILITIES = [ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY]
 
+type SentFields = { phase?: string; verdict?: string }
+
+function isSentFields(value: unknown): value is SentFields {
+  return typeof value === 'object' && value !== null
+}
+
 describe('orchestration task-update --phase and --verdict', () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  function clientAnswering(updates: unknown[]) {
+  function clientAnswering(updates: unknown[], printed: string[]) {
     const client = new RuntimeClient('/tmp/orca-unused', 1_000, null, null)
-    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+      printed.push(String(line))
+    })
     vi.spyOn(client, 'call').mockImplementation(async (method: string, params: unknown) => {
       if (method === 'status.get') {
         return {
@@ -26,10 +34,16 @@ describe('orchestration task-update --phase and --verdict', () => {
       }
       if (method === 'orchestration.taskUpdate') {
         updates.push(params)
+        const sent: SentFields = isSentFields(params) ? params : {}
         return {
           id: 'req_update',
           ok: true,
-          result: { task: { id: 'task_1', status: 'dispatched' }, dispatchId: 'ctx_1' },
+          result: {
+            task: { id: 'task_1', status: 'dispatched' },
+            dispatchId: 'ctx_1',
+            ...(sent.phase !== undefined ? { phase: sent.phase } : {}),
+            ...(sent.verdict !== undefined ? { reviewVerdict: sent.verdict } : {})
+          },
           _meta: { runtimeId: 'rt' }
         }
       }
@@ -51,21 +65,24 @@ describe('orchestration task-update --phase and --verdict', () => {
     'accepts --phase %s as a passive worker update',
     async (phase) => {
       const updates: unknown[] = []
-      const client = clientAnswering(updates)
+      const printed: string[] = []
+      const client = clientAnswering(updates, printed)
 
       await updateTask(client, [['phase', phase]])
 
       expect(updates).toHaveLength(1)
       expect(updates[0]).toMatchObject({ phase })
       expect(updates[0]).toHaveProperty('status', undefined)
+      expect(JSON.parse(printed.join(''))).toMatchObject({ result: { phase } })
     }
   )
 
   it.each(ORCHESTRATION_WORKER_REVIEW_VERDICTS)(
-    'accepts --verdict %s as a passive worker update, alone or beside --phase',
+    'accepts --verdict %s as a passive worker update, alone or beside --phase, and echoes both',
     async (verdict) => {
       const updates: unknown[] = []
-      const client = clientAnswering(updates)
+      const printed: string[] = []
+      const client = clientAnswering(updates, printed)
 
       await updateTask(client, [['verdict', verdict]])
       await updateTask(client, [
@@ -76,12 +93,14 @@ describe('orchestration task-update --phase and --verdict', () => {
       expect(updates).toHaveLength(2)
       expect(updates[0]).toMatchObject({ verdict })
       expect(updates[1]).toMatchObject({ verdict, phase: 'review' })
+      expect(JSON.parse(printed[0])).toMatchObject({ result: { verdict } })
+      expect(JSON.parse(printed[1])).toMatchObject({ result: { verdict, phase: 'review' } })
     }
   )
 
   it('rejects a phase outside the allowed list, naming every allowed one', async () => {
     const updates: unknown[] = []
-    const client = clientAnswering(updates)
+    const client = clientAnswering(updates, [])
 
     await expect(updateTask(client, [['phase', 'testing']])).rejects.toMatchObject({
       code: 'invalid_argument',
@@ -92,7 +111,7 @@ describe('orchestration task-update --phase and --verdict', () => {
 
   it('rejects a verdict outside the allowed list, naming every allowed one', async () => {
     const updates: unknown[] = []
-    const client = clientAnswering(updates)
+    const client = clientAnswering(updates, [])
 
     await expect(updateTask(client, [['verdict', 'maybe']])).rejects.toMatchObject({
       code: 'invalid_argument',
@@ -106,7 +125,7 @@ describe('orchestration task-update --phase and --verdict', () => {
     ['verdict', '--verdict']
   ] as const)('refuses %s together with --status', async (flag, spelled) => {
     const updates: unknown[] = []
-    const client = clientAnswering(updates)
+    const client = clientAnswering(updates, [])
 
     await expect(
       updateTask(client, [

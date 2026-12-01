@@ -197,8 +197,8 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
         ? `Recorded note on ${r.task.id}: ${r.progressNote}`
         : r.phase !== undefined
           ? `Recorded phase ${r.phase} on ${r.task.id}`
-          : r.verdict !== undefined
-            ? `Recorded review verdict ${r.verdict} on ${r.task.id}`
+          : r.reviewVerdict !== undefined
+            ? `Recorded review verdict ${r.reviewVerdict} on ${r.task.id}`
             : `Updated ${r.task.id} -> ${r.task.status}`
     )
   }
