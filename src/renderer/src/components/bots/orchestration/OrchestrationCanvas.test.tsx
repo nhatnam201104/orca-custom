@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render } from '@testing-library/react'
-import { Window } from 'happy-dom'
+import type * as XyFlow from '@xyflow/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import {
   botNodeId,
   buildOrchestrationGraph,
@@ -13,10 +13,8 @@ import {
   buildBotChatTreeOrchestrationGraph,
   botChatTreeToOrchestrationInput
 } from './orchestration-canvas-presentation'
-import {
-  computeInitialOrchestrationViewport,
-  computeUnfoldRevealViewport
-} from './orchestration-canvas-viewport'
+import { computeInitialOrchestrationViewport } from './orchestration-canvas-viewport'
+import { computeUnfoldRevealViewport } from './orchestration-canvas-reveal-viewport'
 import { buildOrchestrationFlowElements } from './orchestration-canvas-flow'
 import {
   computeOrchestrationStats,
@@ -25,90 +23,21 @@ import {
   layoutOrchestrationGraph
 } from '../../../../../shared/bots/orchestration-graph-layout'
 import type { BotChatTreeChat } from '../../../../../shared/bots/bot-chat-tree'
+import { installOrchestrationTestWindow } from './orchestration-canvas-test-window.test-support'
 import { OrchestrationCanvas } from './OrchestrationCanvas'
 
+const { setViewportSpy } = vi.hoisted(() => ({ setViewportSpy: vi.fn() }))
+
+vi.mock('@xyflow/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof XyFlow>()
+  return {
+    ...actual,
+    useReactFlow: () => ({ ...actual.useReactFlow(), setViewport: setViewportSpy })
+  }
+})
+
 beforeAll(() => {
-  const domWindow = new Window({ url: 'http://localhost/' })
-  const globals: Record<string, unknown> = {
-    window: domWindow,
-    document: domWindow.document,
-    navigator: domWindow.navigator,
-    location: domWindow.location,
-    HTMLElement: domWindow.HTMLElement,
-    SVGElement: domWindow.SVGElement,
-    Element: domWindow.Element,
-    Node: domWindow.Node,
-    Event: domWindow.Event,
-    MouseEvent: domWindow.MouseEvent,
-    KeyboardEvent: domWindow.KeyboardEvent,
-    CustomEvent: domWindow.CustomEvent,
-    getComputedStyle: domWindow.getComputedStyle.bind(domWindow),
-    requestAnimationFrame: (callback: FrameRequestCallback) =>
-      setTimeout(() => callback(performance.now()), 0),
-    cancelAnimationFrame: (handle: number) => clearTimeout(handle),
-    ResizeObserver: class ResizeObserver {
-      private readonly callback: ResizeObserverCallback
-      constructor(callback: ResizeObserverCallback) {
-        this.callback = callback
-      }
-      observe(target: Element): void {
-        this.callback(
-          [
-            {
-              target,
-              contentRect: {
-                x: 0,
-                y: 0,
-                width: 1400,
-                height: 1400,
-                top: 0,
-                right: 1400,
-                bottom: 1400,
-                left: 0,
-                toJSON: () => ({})
-              },
-              borderBoxSize: [],
-              contentBoxSize: [],
-              devicePixelContentBoxSize: []
-            }
-          ],
-          this
-        )
-      }
-      unobserve(): void {}
-      disconnect(): void {}
-    },
-    DOMMatrixReadOnly: class DOMMatrixReadOnly {
-      m22 = 1
-    }
-  }
-  for (const [key, value] of Object.entries(globals)) {
-    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true })
-  }
-  Object.defineProperty(domWindow.HTMLElement.prototype, 'offsetWidth', {
-    configurable: true,
-    get() {
-      return 1400
-    }
-  })
-  Object.defineProperty(domWindow.HTMLElement.prototype, 'offsetHeight', {
-    configurable: true,
-    get() {
-      return 1400
-    }
-  })
-  Object.defineProperty(domWindow.HTMLElement.prototype, 'clientWidth', {
-    configurable: true,
-    get() {
-      return 1400
-    }
-  })
-  Object.defineProperty(domWindow.HTMLElement.prototype, 'clientHeight', {
-    configurable: true,
-    get() {
-      return 1400
-    }
-  })
+  installOrchestrationTestWindow()
 })
 
 afterEach(() => {
@@ -576,5 +505,105 @@ describe('OrchestrationCanvas', () => {
       const rightEdgeOnScreen = (c2Pos.x + c2Pos.width + 18) * revealed.zoom + revealed.x
       expect(rightEdgeOnScreen).toBeLessThanOrEqual(718 - 20)
     }
+  })
+
+  function readTransform(view: ReturnType<typeof render>): { x: number; zoom: number } {
+    const transform =
+      view.container.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform
+    const match = /translate\(([-\d.e]+)px,\s*([-\d.e]+)px\)\s*scale\(([-\d.e]+)\)/.exec(
+      transform ?? ''
+    )
+    if (!match) {
+      throw new Error(`No viewport transform in "${transform ?? ''}"`)
+    }
+    return { x: Number(match[1]), zoom: Number(match[3]) }
+  }
+
+  it('frames the flow for the pane it measured and shows the drawer only while a node is selected', () => {
+    const layout = layoutOrchestrationGraph(SAMPLE_GRAPH, {
+      collapsedIds: getDefaultCollapsedNodeIds(SAMPLE_GRAPH)
+    })
+    const expected = computeInitialOrchestrationViewport({
+      layout,
+      botSubCounts: new Map(),
+      paneWidth: 1400,
+      paneHeight: 1400,
+      bigGraph: false,
+      focusNodeId: dispatchNodeId('u2'),
+      obstructedRight: 300
+    })
+    expect(expected).not.toBeNull()
+    const view = render(
+      <OrchestrationCanvas
+        graph={SAMPLE_GRAPH}
+        now={FIXED_NOW}
+        defaultSelectedNodeId={dispatchNodeId('u2')}
+        drawer={{ width: 300, content: <aside data-testid="node-drawer">Details</aside> }}
+      />
+    )
+
+    expect(view.getByTestId('node-drawer')).toBeTruthy()
+    expect(
+      view.container.querySelector('[data-testid="node-drawer"]')?.closest('.react-flow__pane')
+    ).toBeNull()
+    if (expected) {
+      expect(readTransform(view).x).toBeCloseTo(expected.x, 5)
+      expect(readTransform(view).zoom).toBeCloseTo(expected.zoom, 5)
+    }
+
+    const u2Wrapper = view.container.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${dispatchNodeId('u2')}"]`
+    )
+    if (u2Wrapper) {
+      fireEvent.keyDown(u2Wrapper, { key: 'Escape' })
+    }
+    expect(view.queryByTestId('node-drawer')).toBeNull()
+  })
+
+  it('pans a clicked node out from under the drawer without zooming', async () => {
+    const drawerWidth = 400
+    const view = render(
+      <OrchestrationCanvas
+        graph={SAMPLE_GRAPH}
+        now={FIXED_NOW}
+        drawer={{
+          width: drawerWidth,
+          content: <aside data-testid="node-drawer">Details</aside>
+        }}
+      />
+    )
+    const u2Box = layoutOrchestrationGraph(SAMPLE_GRAPH, {
+      collapsedIds: getDefaultCollapsedNodeIds(SAMPLE_GRAPH)
+    }).positions.get(dispatchNodeId('u2'))
+    expect(u2Box).toBeDefined()
+    const before = readTransform(view)
+    if (!u2Box) {
+      return
+    }
+    expect((u2Box.x + u2Box.width + 18) * before.zoom + before.x).toBeGreaterThan(
+      1400 - drawerWidth
+    )
+
+    setViewportSpy.mockClear()
+    const u2 = view.container.querySelector<HTMLElement>(`[data-node-id="${dispatchNodeId('u2')}"]`)
+    if (u2) {
+      fireEvent.click(u2)
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(view.getByTestId('node-drawer')).toBeTruthy()
+    const target = setViewportSpy.mock.lastCall?.[0] as
+      | { x: number; y: number; zoom: number }
+      | undefined
+    expect(target).toBeDefined()
+    if (!target) {
+      return
+    }
+    expect(target.zoom).toBe(before.zoom)
+    expect((u2Box.x + u2Box.width + 18) * target.zoom + target.x).toBeLessThanOrEqual(
+      1400 - drawerWidth
+    )
   })
 })

@@ -1,7 +1,7 @@
 import '@xyflow/react/dist/style.css'
 import '../../../assets/orchestration-canvas.css'
 
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -30,10 +30,16 @@ import {
 } from './orchestration-canvas-presentation'
 import {
   computeInitialOrchestrationViewport,
-  computeUnfoldRevealViewport,
+  drawerObstruction,
   ORCHESTRATION_CANVAS_MAX_ZOOM,
-  ORCHESTRATION_CANVAS_MIN_ZOOM
+  ORCHESTRATION_CANVAS_MIN_ZOOM,
+  type OrchestrationViewportTarget
 } from './orchestration-canvas-viewport'
+import { useOrchestrationPaneSize } from './orchestration-canvas-pane-size'
+import {
+  computeNodesRevealViewport,
+  computeUnfoldRevealViewport
+} from './orchestration-canvas-reveal-viewport'
 import {
   CanvasHeaderBar,
   CanvasLegendBar,
@@ -56,6 +62,11 @@ const EDGE_TYPES: EdgeTypes = {
   orchestrationEdge: OrchestrationCanvasEdge
 }
 
+export type OrchestrationCanvasDrawer = {
+  width: number
+  content: React.ReactNode
+}
+
 export type OrchestrationCanvasProps = {
   graph: OrchestrationGraph
   botSubs?: ReadonlyMap<string, readonly OrchestrationBotSubNode[]>
@@ -69,6 +80,7 @@ export type OrchestrationCanvasProps = {
   onFilterChange?: (filter: OrchestrationFilter) => void
   now?: number
   className?: string
+  drawer?: OrchestrationCanvasDrawer | null
 }
 
 function buildCollapsedNodeIdSet(
@@ -98,11 +110,12 @@ function OrchestrationCanvasInner({
   defaultFilter = 'all',
   onFilterChange,
   now: providedNow,
-  className
+  className,
+  drawer = null
 }: OrchestrationCanvasProps): React.JSX.Element {
   const t = useTranslate()
   const { getViewport, setViewport } = useReactFlow()
-  const paneRef = useRef<HTMLDivElement | null>(null)
+  const { paneRef, paneElement, paneSize } = useOrchestrationPaneSize()
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(defaultSelectedNodeId)
   const [internalFilter, setInternalFilter] = useState<OrchestrationFilter>(defaultFilter)
   const [foldOverrides, setFoldOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map())
@@ -113,26 +126,7 @@ function OrchestrationCanvasInner({
   const filter = controlledFilter !== undefined ? controlledFilter : internalFilter
   const liveNow = useNow(15_000, providedNow === undefined)
   const now = providedNow ?? liveNow
-
-  const setSelectedId = useCallback(
-    (nextId: string | null): void => {
-      if (controlledSelectedNodeId === undefined) {
-        setInternalSelectedId(nextId)
-      }
-      onSelectNode?.(nextId)
-    },
-    [controlledSelectedNodeId, onSelectNode]
-  )
-
-  const setFilter = useCallback(
-    (nextFilter: OrchestrationFilter): void => {
-      if (controlledFilter === undefined) {
-        setInternalFilter(nextFilter)
-      }
-      onFilterChange?.(nextFilter)
-    },
-    [controlledFilter, onFilterChange]
-  )
+  const drawerWidth = drawer?.width ?? 0
 
   const defaultCollapsed = useMemo(() => getDefaultCollapsedNodeIds(graph), [graph])
   const bigGraph = useMemo(() => isBigOrchestrationGraph(graph), [graph])
@@ -165,38 +159,77 @@ function OrchestrationCanvasInner({
     [graph, collapsedIds, botSubCounts]
   )
 
-  const defaultViewport = useMemo(
+  const defaultViewport = useMemo<OrchestrationViewportTarget>(
     () =>
-      computeInitialOrchestrationViewport({
-        layout,
-        botSubCounts,
-        paneWidth: 1100,
-        paneHeight: 684,
-        bigGraph,
-        focusNodeId: selectedNodeId
-      }) ?? { x: 28, y: 20, zoom: 1 },
-    [layout, botSubCounts, bigGraph, selectedNodeId]
+      (paneSize &&
+        computeInitialOrchestrationViewport({
+          layout,
+          botSubCounts,
+          paneWidth: paneSize.width,
+          paneHeight: paneSize.height,
+          bigGraph,
+          focusNodeId: selectedNodeId,
+          obstructedRight:
+            selectedNodeId !== null ? drawerObstruction(drawerWidth, paneSize.width) : 0
+        })) ?? { x: 0, y: 0, zoom: 1 },
+    [paneSize, layout, botSubCounts, bigGraph, selectedNodeId, drawerWidth]
   )
 
-  const handleFlowInit = useCallback((): void => {
-    const pane = paneRef.current
-    if (!pane || pane.clientWidth <= 0 || pane.clientHeight <= 0) {
-      return
-    }
-    const target = computeInitialOrchestrationViewport({
+  const revealNodes = useCallback(
+    (target: OrchestrationViewportTarget | null): void => {
+      if (!target) {
+        return
+      }
+      requestAnimationFrame(() => {
+        void setViewport(target, { duration: viewportTransitionDuration() })
+      })
+    },
+    [setViewport]
+  )
+
+  const setSelectedId = useCallback(
+    (nextId: string | null): void => {
+      if (controlledSelectedNodeId === undefined) {
+        setInternalSelectedId(nextId)
+      }
+      onSelectNode?.(nextId)
+      const pane = paneElement()
+      if (nextId === null || !pane || pane.clientWidth <= 0 || pane.clientHeight <= 0) {
+        return
+      }
+      revealNodes(
+        computeNodesRevealViewport({
+          nodeIds: [nextId],
+          layout,
+          botSubCounts,
+          currentViewport: getViewport(),
+          paneWidth: pane.clientWidth,
+          paneHeight: pane.clientHeight,
+          obstructedRight: drawerObstruction(drawerWidth, pane.clientWidth)
+        })
+      )
+    },
+    [
+      controlledSelectedNodeId,
+      onSelectNode,
+      paneElement,
+      revealNodes,
       layout,
       botSubCounts,
-      paneWidth: pane.clientWidth,
-      paneHeight: pane.clientHeight,
-      bigGraph,
-      focusNodeId: selectedNodeId
-    })
-    if (target) {
-      requestAnimationFrame(() => {
-        void setViewport(target, { duration: 0 })
-      })
-    }
-  }, [layout, botSubCounts, bigGraph, selectedNodeId, setViewport])
+      getViewport,
+      drawerWidth
+    ]
+  )
+
+  const setFilter = useCallback(
+    (nextFilter: OrchestrationFilter): void => {
+      if (controlledFilter === undefined) {
+        setInternalFilter(nextFilter)
+      }
+      onFilterChange?.(nextFilter)
+    },
+    [controlledFilter, onFilterChange]
+  )
 
   const toggleFold = useCallback(
     (nodeId: string): void => {
@@ -211,7 +244,7 @@ function OrchestrationCanvasInner({
       if (nextFolded) {
         return
       }
-      const pane = paneRef.current
+      const pane = paneElement()
       if (!pane || pane.clientWidth <= 0 || pane.clientHeight <= 0) {
         return
       }
@@ -220,21 +253,30 @@ function OrchestrationCanvasInner({
         collapsedIds: nextCollapsed,
         botSubCounts
       })
-      const target = computeUnfoldRevealViewport({
-        nodeId,
-        layout: nextLayout,
-        botSubCounts,
-        currentViewport: getViewport(),
-        paneWidth: pane.clientWidth,
-        paneHeight: pane.clientHeight
-      })
-      if (target) {
-        requestAnimationFrame(() => {
-          void setViewport(target, { duration: viewportTransitionDuration() })
+      revealNodes(
+        computeUnfoldRevealViewport({
+          nodeId,
+          layout: nextLayout,
+          botSubCounts,
+          currentViewport: getViewport(),
+          paneWidth: pane.clientWidth,
+          paneHeight: pane.clientHeight,
+          obstructedRight:
+            selectedNodeId !== null ? drawerObstruction(drawerWidth, pane.clientWidth) : 0
         })
-      }
+      )
     },
-    [graph, botSubCounts, defaultCollapsed, foldOverrides, getViewport, setViewport]
+    [
+      graph,
+      botSubCounts,
+      defaultCollapsed,
+      foldOverrides,
+      getViewport,
+      paneElement,
+      revealNodes,
+      selectedNodeId,
+      drawerWidth
+    ]
   )
 
   const filterMatches = useMemo(() => computeSubtreeFilterMatches(graph, filter), [graph, filter])
@@ -317,38 +359,50 @@ function OrchestrationCanvasInner({
         ref={paneRef}
         className="relative min-h-0 flex-1 overflow-hidden bg-background"
         onKeyDown={handlePaneKeyDown}
+        data-orchestration-pane=""
       >
-        <OrchestrationFoldContext.Provider value={toggleFold}>
-          <ReactFlow
-            nodes={flowNodes}
-            edges={flowEdges}
-            nodeTypes={NODE_TYPES}
-            edgeTypes={EDGE_TYPES}
-            onlyRenderVisibleElements
-            nodesDraggable={false}
-            nodesConnectable={false}
-            nodesFocusable
-            edgesFocusable={false}
-            elementsSelectable={false}
-            panActivationKeyCode={null}
-            panOnDrag
-            zoomOnScroll
-            minZoom={ORCHESTRATION_CANVAS_MIN_ZOOM}
-            maxZoom={ORCHESTRATION_CANVAS_MAX_ZOOM}
-            defaultViewport={defaultViewport}
-            proOptions={{ hideAttribution: true }}
-            onInit={handleFlowInit}
-            onNodeClick={(_event, flowNode) => {
-              if (flowNode.type === 'orchestrationNode') {
-                setSelectedId(flowNode.id)
-              }
+        {paneSize ? (
+          <OrchestrationFoldContext.Provider value={toggleFold}>
+            <ReactFlow
+              nodes={flowNodes}
+              edges={flowEdges}
+              nodeTypes={NODE_TYPES}
+              edgeTypes={EDGE_TYPES}
+              onlyRenderVisibleElements
+              nodesDraggable={false}
+              nodesConnectable={false}
+              nodesFocusable
+              edgesFocusable={false}
+              elementsSelectable={false}
+              panActivationKeyCode={null}
+              panOnDrag
+              zoomOnScroll
+              minZoom={ORCHESTRATION_CANVAS_MIN_ZOOM}
+              maxZoom={ORCHESTRATION_CANVAS_MAX_ZOOM}
+              defaultViewport={defaultViewport}
+              proOptions={{ hideAttribution: true }}
+              onNodeClick={(_event, flowNode) => {
+                if (flowNode.type === 'orchestrationNode') {
+                  setSelectedId(flowNode.id)
+                }
+              }}
+              onPaneClick={() => setSelectedId(null)}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
+              <CanvasViewportControls />
+            </ReactFlow>
+          </OrchestrationFoldContext.Provider>
+        ) : null}
+        {selectedNodeId !== null && drawer ? (
+          <div
+            className="orchestration-drawer-host absolute inset-y-0 right-0 z-10"
+            style={{
+              width: paneSize ? drawerObstruction(drawer.width, paneSize.width) : drawer.width
             }}
-            onPaneClick={() => setSelectedId(null)}
           >
-            <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
-            <CanvasViewportControls />
-          </ReactFlow>
-        </OrchestrationFoldContext.Provider>
+            {drawer.content}
+          </div>
+        ) : null}
       </div>
       <CanvasLegendBar id={legendBarId} open={legendOpen} />
     </div>

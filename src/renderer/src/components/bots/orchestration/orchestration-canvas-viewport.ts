@@ -1,113 +1,91 @@
 import {
-  computeSubNodePositions,
-  ORCHESTRATION_NODE_HEIGHT,
+  isAttentionNodeStatus,
   type OrchestrationLayoutResult
 } from '../../../../../shared/bots/orchestration-graph-layout'
-import { OWNER_NODE_ID } from '../../../../../shared/bots/orchestration-graph-types'
+import {
+  OWNER_NODE_ID,
+  type OrchestrationGraphNode
+} from '../../../../../shared/bots/orchestration-graph-types'
+import {
+  anyBehindControls,
+  behindControls,
+  centerRect,
+  clampRectInside,
+  computeLayoutContentBounds,
+  computeNodeVisualRect,
+  controlsReservedHeight,
+  expandRect,
+  ORCHESTRATION_LEGIBLE_MIN_ZOOM,
+  ORCHESTRATION_READABLE_MIN_ZOOM,
+  rectWithin,
+  safeRect,
+  screenRect,
+  type OrchestrationSafeRect,
+  type OrchestrationViewportRect,
+  type OrchestrationViewportTarget
+} from './orchestration-canvas-viewport-geometry'
 
-export type OrchestrationViewportRect = {
-  x: number
-  y: number
-  width: number
-  height: number
+export {
+  ORCHESTRATION_CANVAS_MAX_ZOOM,
+  ORCHESTRATION_CANVAS_MIN_ZOOM,
+  ORCHESTRATION_DRAWER_WIDTH,
+  drawerObstruction,
+  type OrchestrationViewportTarget
+} from './orchestration-canvas-viewport-geometry'
+
+function needsOwnerAttention(node: OrchestrationGraphNode): boolean {
+  if (node.kind === 'worker' || node.kind === 'reviewer') {
+    return isAttentionNodeStatus(node.status)
+  }
+  return node.kind === 'chat' && node.status === 'asking'
 }
 
-export type OrchestrationViewportTarget = {
-  x: number
-  y: number
-  zoom: number
+function isOpenForItsHost(node: OrchestrationGraphNode): boolean {
+  return (
+    (node.kind === 'worker' || node.kind === 'reviewer') &&
+    (node.status === 'working' || node.status === 'unverifiable')
+  )
 }
 
-export const ORCHESTRATION_DEFAULT_MIN_ZOOM = 0.6
-export const ORCHESTRATION_READABLE_MIN_ZOOM = 0.92
-export const ORCHESTRATION_CANVAS_MIN_ZOOM = 0.08
-export const ORCHESTRATION_CANVAS_MAX_ZOOM = 2.2
-const LABEL_HALF_WIDTH = 82
-const TOP_PHASE_TAG_OVERHANG = 18
-const FOLD_BUTTON_OVERHANG = 18
-const DEFAULT_BOTTOM_LABEL_HEIGHT = 68
-const CHAT_BOTTOM_LABEL_HEIGHT = 92
-const SUB_NODE_SIZE = 52
-const SUB_NODE_LABEL_HALF_WIDTH = 55
-const SUB_NODE_BOTTOM_HEIGHT = 24
-const VIEWPORT_PAD_X = 28
-const VIEWPORT_PAD_Y = 20
-
-function expandRect(
-  current: { minX: number; minY: number; maxX: number; maxY: number } | null,
-  minX: number,
-  minY: number,
-  maxX: number,
-  maxY: number
-): { minX: number; minY: number; maxX: number; maxY: number } {
-  if (current === null) {
-    return { minX, minY, maxX, maxY }
+function countFullyShown(
+  mustSee: ReadonlyMap<string, OrchestrationViewportRect>,
+  viewport: OrchestrationViewportTarget,
+  safe: OrchestrationSafeRect,
+  paneHeight: number
+): number {
+  let score = 0
+  for (const [id, rect] of mustSee) {
+    const onScreen = screenRect(rect, viewport)
+    if (rectWithin(onScreen, safe) && !behindControls(onScreen, paneHeight)) {
+      score += id === OWNER_NODE_ID ? 1 : 2
+    }
   }
-  return {
-    minX: Math.min(current.minX, minX),
-    minY: Math.min(current.minY, minY),
-    maxX: Math.max(current.maxX, maxX),
-    maxY: Math.max(current.maxY, maxY)
-  }
+  return score
 }
 
-export function computeLayoutContentBounds(
-  layout: OrchestrationLayoutResult,
-  botSubCounts: ReadonlyMap<string, number>,
-  nodeFilter?: ReadonlySet<string>
-): OrchestrationViewportRect | null {
-  let acc: { minX: number; minY: number; maxX: number; maxY: number } | null = null
-
-  for (const node of layout.visibleNodes) {
-    if (nodeFilter && !nodeFilter.has(node.id)) {
-      continue
-    }
-    const box = layout.positions.get(node.id)
-    if (!box) {
-      continue
-    }
-    const centerX = box.x + box.width / 2
-    const minX = node.kind === 'bot' ? box.x : Math.min(box.x, centerX - LABEL_HALF_WIDTH)
-    const maxX =
-      node.kind === 'bot'
-        ? box.x + box.width + FOLD_BUTTON_OVERHANG
-        : Math.max(box.x + box.width + FOLD_BUTTON_OVERHANG, centerX + LABEL_HALF_WIDTH)
-    const minY = box.y - TOP_PHASE_TAG_OVERHANG
-    const bottomExtra =
-      node.kind === 'bot'
-        ? 0
-        : node.kind === 'chat'
-          ? CHAT_BOTTOM_LABEL_HEIGHT
-          : DEFAULT_BOTTOM_LABEL_HEIGHT
-    const maxY = box.y + box.height + bottomExtra
-    acc = expandRect(acc, minX, minY, maxX, maxY)
-
-    if (node.kind === 'bot') {
-      const subCount = botSubCounts.get(node.id) ?? 0
-      if (subCount > 0) {
-        for (const sub of computeSubNodePositions(box.x, box.y, subCount)) {
-          const subCenterX = sub.x + SUB_NODE_SIZE / 2
-          acc = expandRect(
-            acc,
-            Math.min(sub.x, subCenterX - SUB_NODE_LABEL_HALF_WIDTH),
-            sub.y,
-            Math.max(sub.x + SUB_NODE_SIZE, subCenterX + SUB_NODE_LABEL_HALF_WIDTH),
-            sub.y + SUB_NODE_SIZE + SUB_NODE_BOTTOM_HEIGHT
-          )
-        }
-      }
+function bestWindow(
+  mustSee: ReadonlyMap<string, OrchestrationViewportRect>,
+  zoom: number,
+  safe: OrchestrationSafeRect,
+  paneHeight: number
+): OrchestrationViewportTarget {
+  let best: OrchestrationViewportTarget = { x: safe.left, y: safe.top, zoom }
+  let bestScore = -1
+  for (const rect of mustSee.values()) {
+    const centered = centerRect(rect, zoom, safe)
+    const clamped = clampRectInside(rect, { x: centered.x, y: centered.y, zoom }, safe)
+    const viewport = { x: clamped.x, y: clamped.y, zoom }
+    const score = countFullyShown(mustSee, viewport, safe, paneHeight)
+    if (score > bestScore) {
+      bestScore = score
+      best = viewport
     }
   }
+  return best
+}
 
-  if (acc === null) {
-    return null
-  }
-  return {
-    x: acc.minX,
-    y: acc.minY,
-    width: Math.max(1, acc.maxX - acc.minX),
-    height: Math.max(ORCHESTRATION_NODE_HEIGHT, acc.maxY - acc.minY)
-  }
+function fitZoom(rect: OrchestrationViewportRect, availW: number, availH: number): number {
+  return Math.min(availW / rect.width, availH / rect.height)
 }
 
 export function computeInitialOrchestrationViewport({
@@ -115,153 +93,106 @@ export function computeInitialOrchestrationViewport({
   botSubCounts,
   paneWidth,
   paneHeight,
-  bigGraph,
-  focusNodeId
+  bigGraph = false,
+  focusNodeId = null,
+  obstructedRight = 0
 }: {
   layout: OrchestrationLayoutResult
   botSubCounts: ReadonlyMap<string, number>
   paneWidth: number
   paneHeight: number
-  bigGraph: boolean
+  bigGraph?: boolean
   focusNodeId?: string | null
+  obstructedRight?: number
 }): OrchestrationViewportTarget | null {
   if (paneWidth <= 0 || paneHeight <= 0) {
     return null
   }
-  const bounds = computeLayoutContentBounds(layout, botSubCounts)
-  if (!bounds) {
+  const all = computeLayoutContentBounds(layout, botSubCounts)
+  if (!all) {
     return null
   }
 
-  const availW = Math.max(1, paneWidth - VIEWPORT_PAD_X * 2)
-  const availH = Math.max(1, paneHeight - VIEWPORT_PAD_Y * 2)
-  const fitX = availW / bounds.width
-  const fitY = availH / bounds.height
-  const fitBoth = Math.min(fitX, fitY)
-
-  let zoom: number
-  if (fitBoth >= 1) {
-    zoom = 1
-  } else if (bigGraph) {
-    zoom = Math.max(ORCHESTRATION_DEFAULT_MIN_ZOOM, Math.min(1, fitBoth))
-  } else if (fitX >= ORCHESTRATION_READABLE_MIN_ZOOM) {
-    zoom = Math.max(ORCHESTRATION_READABLE_MIN_ZOOM, Math.min(1, fitBoth))
-  } else {
-    zoom = Math.max(ORCHESTRATION_DEFAULT_MIN_ZOOM, Math.min(1, fitX))
-  }
-
-  const scaledW = bounds.width * zoom
-  const scaledH = bounds.height * zoom
-  const x =
-    scaledW <= availW
-      ? (paneWidth - scaledW) / 2 - bounds.x * zoom
-      : VIEWPORT_PAD_X - bounds.x * zoom
-  const maxYOffset = VIEWPORT_PAD_Y - bounds.y * zoom
-  const minYOffset = paneHeight - VIEWPORT_PAD_Y - (bounds.y + bounds.height) * zoom
-  let y = scaledH <= availH ? (paneHeight - scaledH) / 2 - bounds.y * zoom : maxYOffset
-
-  if (focusNodeId) {
-    const focusBox = layout.positions.get(focusNodeId)
-    if (focusBox) {
-      const nodeTop = focusBox.y * zoom + y
-      const nodeBottom = (focusBox.y + focusBox.height + DEFAULT_BOTTOM_LABEL_HEIGHT) * zoom + y
-      if (nodeTop < VIEWPORT_PAD_Y) {
-        y += VIEWPORT_PAD_Y - nodeTop
-      } else if (nodeBottom > paneHeight - VIEWPORT_PAD_Y) {
-        y -= nodeBottom - (paneHeight - VIEWPORT_PAD_Y)
-      }
-    }
-  } else if (scaledH > availH) {
-    const ownerBox = layout.positions.get(OWNER_NODE_ID)
-    if (ownerBox) {
-      const ownerCenterY = ownerBox.y + ownerBox.height / 2
-      const ownerBottomScreen = (ownerBox.y + ownerBox.height + 40) * zoom + y
-      if (bigGraph) {
-        const centeredOnOwner = paneHeight / 2 - ownerCenterY * zoom
-        y = Math.max(minYOffset, Math.min(maxYOffset, centeredOnOwner))
-      } else if (ownerBottomScreen > paneHeight - VIEWPORT_PAD_Y) {
-        const minTopSafeOffset = 4 - bounds.y * zoom
-        const shifted = y - (ownerBottomScreen - (paneHeight - VIEWPORT_PAD_Y))
-        y = Math.max(minYOffset, Math.max(minTopSafeOffset, shifted))
-      }
-    }
-  }
-
-  return { x, y, zoom }
-}
-
-export function computeUnfoldRevealViewport({
-  nodeId,
-  layout,
-  botSubCounts,
-  currentViewport,
-  paneWidth,
-  paneHeight
-}: {
-  nodeId: string
-  layout: OrchestrationLayoutResult
-  botSubCounts: ReadonlyMap<string, number>
-  currentViewport: OrchestrationViewportTarget
-  paneWidth: number
-  paneHeight: number
-}): OrchestrationViewportTarget | null {
-  if (paneWidth <= 0 || paneHeight <= 0) {
-    return null
-  }
-  const revealIds = new Set<string>([nodeId])
+  const mustSee = new Map<string, OrchestrationViewportRect>()
+  const active = new Map<string, OrchestrationViewportRect>()
   for (const node of layout.visibleNodes) {
-    if (node.parentId === nodeId) {
-      revealIds.add(node.id)
+    const box = layout.positions.get(node.id)
+    if (!box) {
+      continue
+    }
+    const rect = computeNodeVisualRect(node, box)
+    if (node.id === OWNER_NODE_ID || needsOwnerAttention(node)) {
+      mustSee.set(node.id, rect)
+    }
+    if (needsOwnerAttention(node) || isOpenForItsHost(node)) {
+      active.set(node.id, rect)
     }
   }
-  const bounds = computeLayoutContentBounds(layout, botSubCounts, revealIds)
-  if (!bounds) {
+  const focusNode = focusNodeId
+    ? layout.visibleNodes.find((node) => node.id === focusNodeId)
+    : undefined
+  const focusBox = focusNode ? layout.positions.get(focusNode.id) : undefined
+  if (focusNode && focusBox) {
+    mustSee.set(focusNode.id, computeNodeVisualRect(focusNode, focusBox))
+  }
+  let mustBounds: OrchestrationViewportRect | null = null
+  for (const rect of mustSee.values()) {
+    mustBounds = expandRect(mustBounds, rect)
+  }
+  if (!mustBounds) {
     return null
   }
 
-  const { x: vx, y: vy, zoom } = currentViewport
-  const left = bounds.x * zoom + vx
-  const right = (bounds.x + bounds.width) * zoom + vx
-  const top = bounds.y * zoom + vy
-  const bottom = (bounds.y + bounds.height) * zoom + vy
-
-  const fitsInCurrentView =
-    left >= VIEWPORT_PAD_X &&
-    right <= paneWidth - VIEWPORT_PAD_X &&
-    top >= VIEWPORT_PAD_Y &&
-    bottom <= paneHeight - VIEWPORT_PAD_Y
-  if (fitsInCurrentView) {
-    return null
-  }
-
-  const availW = Math.max(1, paneWidth - VIEWPORT_PAD_X * 2)
-  const availH = Math.max(1, paneHeight - VIEWPORT_PAD_Y * 2)
-
-  if (bounds.width * zoom <= availW && bounds.height * zoom <= availH) {
-    let nextX = vx
-    let nextY = vy
-    if (left < VIEWPORT_PAD_X) {
-      nextX += VIEWPORT_PAD_X - left
-    } else if (right > paneWidth - VIEWPORT_PAD_X) {
-      nextX -= right - (paneWidth - VIEWPORT_PAD_X)
+  const frame = (reserveBottom: number): OrchestrationViewportTarget => {
+    const safe = safeRect(paneWidth, paneHeight, obstructedRight, reserveBottom)
+    const availW = Math.max(1, safe.right - safe.left)
+    const availH = Math.max(1, safe.bottom - safe.top)
+    let zoom: number
+    let target: OrchestrationViewportRect
+    if (active.size === 0 && !focusBox) {
+      const fitX = availW / all.width
+      const fitBoth = Math.min(fitX, availH / all.height)
+      zoom =
+        fitBoth >= 1
+          ? 1
+          : bigGraph
+            ? Math.max(ORCHESTRATION_LEGIBLE_MIN_ZOOM, fitBoth)
+            : fitX >= ORCHESTRATION_READABLE_MIN_ZOOM
+              ? Math.max(ORCHESTRATION_READABLE_MIN_ZOOM, fitBoth)
+              : Math.max(ORCHESTRATION_LEGIBLE_MIN_ZOOM, fitX)
+      target = all
+    } else {
+      target = mustBounds
+      for (const rect of active.values()) {
+        target = expandRect(target, rect)
+      }
+      const fitShould = fitZoom(target, availW, availH)
+      const fitMust = fitZoom(mustBounds, availW, availH)
+      zoom =
+        fitShould >= ORCHESTRATION_LEGIBLE_MIN_ZOOM
+          ? Math.min(1, fitShould)
+          : fitMust >= ORCHESTRATION_LEGIBLE_MIN_ZOOM
+            ? Math.min(1, fitMust)
+            : ORCHESTRATION_LEGIBLE_MIN_ZOOM
     }
-    if (top < VIEWPORT_PAD_Y) {
-      nextY += VIEWPORT_PAD_Y - top
-    } else if (bottom > paneHeight - VIEWPORT_PAD_Y) {
-      nextY -= bottom - (paneHeight - VIEWPORT_PAD_Y)
+    if (mustBounds.width * zoom > availW || mustBounds.height * zoom > availH) {
+      return bestWindow(mustSee, zoom, safe, paneHeight)
     }
-    return { x: nextX, y: nextY, zoom }
+    const scaledW = target.width * zoom
+    const scaledH = target.height * zoom
+    const centered = centerRect(target, zoom, safe)
+    const start = {
+      x: scaledW <= availW ? centered.x : safe.left - target.x * zoom,
+      y: scaledH <= availH ? centered.y : safe.top - target.y * zoom,
+      zoom
+    }
+    const clamped = clampRectInside(mustBounds, start, safe)
+    return { x: clamped.x, y: clamped.y, zoom }
   }
 
-  const nextZoom = Math.max(
-    ORCHESTRATION_CANVAS_MIN_ZOOM,
-    Math.min(zoom, availW / bounds.width, availH / bounds.height)
-  )
-  const scaledW = bounds.width * nextZoom
-  const scaledH = bounds.height * nextZoom
-  return {
-    x: (paneWidth - scaledW) / 2 - bounds.x * nextZoom,
-    y: (paneHeight - scaledH) / 2 - bounds.y * nextZoom,
-    zoom: nextZoom
+  const framed = frame(0)
+  if (anyBehindControls(mustSee.values(), framed, paneHeight)) {
+    return frame(controlsReservedHeight())
   }
+  return framed
 }
