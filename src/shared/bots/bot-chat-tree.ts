@@ -1,5 +1,6 @@
 // A bot's chats with the workers each one started nested under it: the Activity panel's and sidebar's one list.
 import type { OrchestrationWorkerPhase } from '../orchestration/workers/worker-phase'
+import type { OrchestrationWorkerReviewVerdict } from '../orchestration/workers/worker-review-verdict'
 import type { OrchestrationSessionWorker } from '../orchestration-session-workers'
 import { isBotGroupMemberSession } from './bot-group'
 
@@ -37,11 +38,14 @@ export type BotChatTreeWorker = {
   neverStarted?: true
   /** A terminal-only automation run, opened as a run rather than a pane. */
   run?: { automationId: string; runId: string }
+  createdAt?: number
+  assigneeSessionId?: string | null
   creatorDispatchId?: string | null
   creatorSessionId?: string | null
   depth?: number
   phase?: OrchestrationWorkerPhase | null
   reviewOfDispatchId?: string | null
+  reviewVerdict?: OrchestrationWorkerReviewVerdict | null
   followUpOf?: string | null
   retryOf?: string | null
   progressNote?: string | null
@@ -55,6 +59,10 @@ export function orchestrationFields(
   worker: OrchestrationSessionWorker
 ): Partial<BotChatTreeWorker> {
   return {
+    ...(worker.createdAt !== undefined ? { createdAt: worker.createdAt } : {}),
+    ...(worker.assigneeSessionId !== undefined
+      ? { assigneeSessionId: worker.assigneeSessionId }
+      : {}),
     ...(worker.creatorDispatchId !== undefined
       ? { creatorDispatchId: worker.creatorDispatchId }
       : {}),
@@ -64,6 +72,7 @@ export function orchestrationFields(
     ...(worker.reviewOfDispatchId !== undefined
       ? { reviewOfDispatchId: worker.reviewOfDispatchId }
       : {}),
+    ...(worker.reviewVerdict !== undefined ? { reviewVerdict: worker.reviewVerdict } : {}),
     ...(worker.followUpOf !== undefined ? { followUpOf: worker.followUpOf } : {}),
     ...(worker.retryOf !== undefined ? { retryOf: worker.retryOf } : {}),
     ...(worker.progressNote !== undefined ? { progressNote: worker.progressNote } : {}),

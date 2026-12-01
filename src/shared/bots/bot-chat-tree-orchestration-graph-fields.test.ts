@@ -41,11 +41,14 @@ function sessionWorker(
     progressNote: 'reading the diff',
     startedAt: 1_000,
     settledAt: null,
+    createdAt: 900,
+    assigneeSessionId: '66666666-7777-4888-8999-aaaaaaaaaaaa',
     creatorDispatchId: 'ctx_parent',
     creatorSessionId: '11111111-2222-4333-8444-555555555555',
     depth: 2,
     phase: 'review',
     reviewOfDispatchId: 'ctx_code',
+    reviewVerdict: 'fail',
     followUpOf: null,
     retryOf: 'ctx_child_first',
     lastActivityAt: 1_500,
@@ -66,11 +69,14 @@ describe('a chat tree worker row carries what the orchestration canvas reads', (
       expect.objectContaining({
         key: 'worker:ctx_child',
         dispatchId: 'ctx_child',
+        createdAt: 900,
+        assigneeSessionId: '66666666-7777-4888-8999-aaaaaaaaaaaa',
         creatorDispatchId: 'ctx_parent',
         creatorSessionId: '11111111-2222-4333-8444-555555555555',
         depth: 2,
         phase: 'review',
         reviewOfDispatchId: 'ctx_code',
+        reviewVerdict: 'fail',
         followUpOf: null,
         retryOf: 'ctx_child_first',
         progressNote: 'reading the diff',
@@ -81,7 +87,7 @@ describe('a chat tree worker row carries what the orchestration canvas reads', (
     ])
   })
 
-  it('says null, not nothing, where a root worker has no parent, phase or review target', () => {
+  it('says null, not nothing, where a root worker has no parent, phase, review target or verdict', () => {
     const tree = buildBotChatTree({
       chats: [HOME],
       placed: [{ dispatch: CHILD, chatId: 'home' }],
@@ -89,11 +95,13 @@ describe('a chat tree worker row carries what the orchestration canvas reads', (
         [
           'ctx_child',
           sessionWorker({
+            assigneeSessionId: null,
             creatorDispatchId: null,
             creatorSessionId: null,
             depth: 1,
             phase: null,
             reviewOfDispatchId: null,
+            reviewVerdict: null,
             retryOf: null,
             progressNote: null,
             lastActivityAt: 1_000,
@@ -105,11 +113,13 @@ describe('a chat tree worker row carries what the orchestration canvas reads', (
     })
 
     expect(tree.chats[0].running[0]).toMatchObject({
+      assigneeSessionId: null,
       creatorDispatchId: null,
       creatorSessionId: null,
       depth: 1,
       phase: null,
       reviewOfDispatchId: null,
+      reviewVerdict: null,
       retryOf: null,
       progressNote: null,
       lastActivityAt: 1_000,
@@ -139,10 +149,13 @@ describe('a chat tree worker row carries what the orchestration canvas reads', (
       state: 'running',
       startedAt: 1_000,
       dispatchId: 'ctx_child',
+      createdAt: 900,
+      assigneeSessionId: null,
       creatorDispatchId: 'ctx_parent',
       depth: 2,
       phase: 'review',
       reviewOfDispatchId: 'ctx_code',
+      reviewVerdict: 'pass',
       lastActivityAt: 1_500,
       pendingQuestion: true
     }
@@ -150,7 +163,10 @@ describe('a chat tree worker row carries what the orchestration canvas reads', (
       chats: [
         {
           ...HOME,
-          running: [row, { ...row, key: 'worker:ctx_odd', phase: 'testing' }],
+          running: [
+            row,
+            { ...row, key: 'worker:ctx_odd', phase: 'testing', reviewVerdict: 'maybe' }
+          ],
           runningTotal: 2,
           finished: [],
           finishedTotal: 0,
@@ -161,14 +177,18 @@ describe('a chat tree worker row carries what the orchestration canvas reads', (
     })
 
     expect(parsed.chats[0].running[0]).toMatchObject({
+      createdAt: 900,
+      assigneeSessionId: null,
       creatorDispatchId: 'ctx_parent',
       depth: 2,
       phase: 'review',
       reviewOfDispatchId: 'ctx_code',
+      reviewVerdict: 'pass',
       lastActivityAt: 1_500,
       pendingQuestion: true
     })
     expect(parsed.chats[0].running[1]).toMatchObject({ key: 'worker:ctx_odd' })
     expect(parsed.chats[0].running[1].phase).toBeUndefined()
+    expect(parsed.chats[0].running[1].reviewVerdict).toBeUndefined()
   })
 })

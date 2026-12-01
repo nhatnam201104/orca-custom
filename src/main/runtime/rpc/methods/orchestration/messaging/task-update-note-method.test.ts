@@ -205,7 +205,7 @@ describe('orchestration.taskUpdate passive --note and self-dispatch invariants',
     expect(db.getDispatchContextById(second.dispatch.id)?.progress_note).toBeNull()
   })
 
-  it('moves an active worker between phases with task-update --phase, passively, and keeps its last phase once it settles', async () => {
+  it('moves an active worker between phases and records its review verdict, passively, keeping both once it settles', async () => {
     const state = harness.setup()
     const { db, runtime, ctx } = state
     vi.spyOn(runtime, 'getTerminalPaneKey').mockImplementation((handle) =>
@@ -260,19 +260,48 @@ describe('orchestration.taskUpdate passive --note and self-dispatch invariants',
     await expect(
       harness.call(
         'orchestration.taskUpdate',
+        { callerTerminalHandle: WORKER_HANDLE, verdict: 'fail' },
+        ctx
+      )
+    ).resolves.toMatchObject({
+      task: { id: task.id, status: 'dispatched' },
+      dispatchId: dispatch.id,
+      reviewVerdict: 'fail'
+    })
+    expect(db.getDispatchContextById(dispatch.id)).toMatchObject({
+      review_verdict: 'fail',
+      phase: 'pr',
+      progress_note: 'opened the PR'
+    })
+
+    await expect(
+      harness.call(
+        'orchestration.taskUpdate',
         { id: task.id, phase: 'review', callerTerminalHandle: 'term_coord' },
+        ctx
+      )
+    ).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(
+      harness.call(
+        'orchestration.taskUpdate',
+        { id: task.id, verdict: 'pass', callerTerminalHandle: 'term_coord' },
         ctx
       )
     ).rejects.toMatchObject({ code: 'forbidden' })
     const params = harness.findMethod('orchestration.taskUpdate').params!
     expect(() => params.parse({ phase: 'testing' })).toThrow(/Invalid --phase; expected one of:/)
+    expect(() => params.parse({ verdict: 'maybe' })).toThrow(/Invalid --verdict; expected one of:/)
     expect(() => params.parse({ id: task.id, status: 'dispatched', phase: 'review' })).toThrow(
       /--phase is for passive worker updates and cannot be combined with --status/
+    )
+    expect(() => params.parse({ id: task.id, status: 'dispatched', verdict: 'pass' })).toThrow(
+      /--verdict is for passive worker updates and cannot be combined with --status/
     )
 
     db.failDispatch(dispatch.id, 'done', { workerProcessExited: true })
     expect(db.getDispatchContextById(dispatch.id)).toMatchObject({
       phase: 'pr',
+      review_verdict: 'fail',
       progress_note: null
     })
   })

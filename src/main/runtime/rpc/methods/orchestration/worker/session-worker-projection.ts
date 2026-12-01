@@ -94,11 +94,14 @@ export function projectSessionWorker(
       : {}),
     ...(dispatch
       ? {
+          createdAt: epochMs(dispatch.created_at) ?? startedAt,
+          assigneeSessionId: dispatch.assignee_orca_session_id,
           creatorDispatchId: dispatch.creator_dispatch_id,
           creatorSessionId: dispatch.creator_orca_session_id,
           depth: dispatch.depth,
           phase: dispatch.phase,
           reviewOfDispatchId: dispatch.review_of_dispatch_id,
+          reviewVerdict: dispatch.review_verdict,
           followUpOf: dispatch.follow_up_of_dispatch_id,
           retryOf: dispatch.retry_of_dispatch_id,
           itemRef: dispatch.origin_ref,

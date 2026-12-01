@@ -75,6 +75,7 @@ describe('v47-v48 bot dispatch migrations', () => {
       expect(db.hasColumn('dispatch_contexts', 'progress_updated_at')).toBe(true)
       expect(db.hasColumn('dispatch_contexts', 'phase')).toBe(true)
       expect(db.hasColumn('dispatch_contexts', 'review_of_dispatch_id')).toBe(true)
+      expect(db.hasColumn('dispatch_contexts', 'review_verdict')).toBe(true)
       expect(TAKE_COLUMNS.filter(([table, column]) => !db.hasColumn(table, column))).toEqual([])
       expect(db.hasColumn('dispatch_contexts', 'creator_turn_source')).toBe(true)
       expect(db.hasColumn('dispatch_contexts', 'origin_ref')).toBe(true)
@@ -89,6 +90,7 @@ describe('v47-v48 bot dispatch migrations', () => {
       expect(dispatch.origin_ref).toBeNull()
       expect(dispatch.phase).toBeNull()
       expect(dispatch.review_of_dispatch_id).toBeNull()
+      expect(dispatch.review_verdict).toBeNull()
     } finally {
       db.close()
     }
@@ -139,11 +141,11 @@ describe('v47-v48 bot dispatch migrations', () => {
     expectCurrentSchema(path, taskId)
   })
 
-  it('adds worker phase columns when reopening a v52 database and preserves seeded rows', () => {
+  it('adds worker phase, review and verdict columns when reopening a v52 database and preserves seeded rows', () => {
     const path = dbPath()
     const taskId = seedWithDispatch(path)
     const raw = new Database(path)
-    for (const column of ['phase', 'review_of_dispatch_id'] as const) {
+    for (const column of ['phase', 'review_of_dispatch_id', 'review_verdict'] as const) {
       raw.exec(`ALTER TABLE dispatch_contexts DROP COLUMN ${column}`)
     }
     raw.pragma('user_version = 52')
@@ -154,12 +156,13 @@ describe('v47-v48 bot dispatch migrations', () => {
     try {
       db.db
         .prepare(
-          "UPDATE dispatch_contexts SET phase = 'review', review_of_dispatch_id = ? WHERE task_id = ?"
+          "UPDATE dispatch_contexts SET phase = 'review', review_of_dispatch_id = ?, review_verdict = 'fail' WHERE task_id = ?"
         )
         .run('ctx_reviewed', taskId)
       expect(db.getDispatchContext(taskId)).toMatchObject({
         phase: 'review',
         review_of_dispatch_id: 'ctx_reviewed',
+        review_verdict: 'fail',
         assignee_handle: 'term_seeded'
       })
     } finally {

@@ -26,6 +26,7 @@ export type WorkerShowResult = {
     followUpOf?: string | null
     phase?: string | null
     reviewOfDispatchId?: string | null
+    reviewVerdict?: string | null
     progressNote?: string | null
     progressUpdatedAt?: string | null
   } | null

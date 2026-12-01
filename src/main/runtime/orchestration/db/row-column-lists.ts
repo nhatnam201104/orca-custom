@@ -79,6 +79,7 @@ export const DISPATCH_CONTEXT_COLUMNS = [
   'progress_updated_at',
   'phase',
   'review_of_dispatch_id',
+  'review_verdict',
   'follow_up_of_dispatch_id',
   'follow_up_mail_at',
   'creator_turn_source',

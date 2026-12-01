@@ -2,11 +2,13 @@ import { OrchestrationError } from '../../orchestration-error'
 import type { DispatchContextRow } from '../orchestration-records'
 import type { OrchestrationDb } from '../orchestration-db'
 import type { OrchestrationWorkerPhase } from '../../../../../shared/orchestration/workers/worker-phase'
+import type { OrchestrationWorkerReviewVerdict } from '../../../../../shared/orchestration/workers/worker-review-verdict'
 
 type WorkerProgressUpdate = {
   dispatchId: string
   note?: string
   phase?: OrchestrationWorkerPhase
+  verdict?: OrchestrationWorkerReviewVerdict
   at?: string
 }
 
@@ -24,6 +26,10 @@ export function updateDispatchProgressInTransaction(
   if (params.phase !== undefined) {
     sets.push('phase = ?')
     values.push(params.phase)
+  }
+  if (params.verdict !== undefined) {
+    sets.push('review_verdict = ?')
+    values.push(params.verdict)
   }
   if (sets.length === 0) {
     return false

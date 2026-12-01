@@ -16,6 +16,7 @@ type WorkerShowFields = {
   followUpOf?: string
   phase?: string
   reviews?: string
+  verdict?: string
   state: string
   stage: string
   liveness?: string
@@ -51,6 +52,7 @@ export const WORKER_SHOW_VIEW: OrchestrationAgentView<WorkerShowResult, WorkerSh
       followUpOf: value.dispatch?.followUpOf ?? undefined,
       phase: value.dispatch?.phase ?? undefined,
       reviews: value.dispatch?.reviewOfDispatchId ?? undefined,
+      verdict: value.dispatch?.reviewVerdict ?? undefined,
       state: value.worker.state,
       stage: value.worker.stage,
       liveness: livenessField(value.projection),

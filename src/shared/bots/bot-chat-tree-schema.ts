@@ -17,6 +17,7 @@ import type {
 import type { BotChatSearchResult } from './bot-chat-search'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { ORCHESTRATION_WORKER_PHASES } from '../orchestration/workers/worker-phase'
+import { ORCHESTRATION_WORKER_REVIEW_VERDICTS } from '../orchestration/workers/worker-review-verdict'
 
 const WORKER_STATES = hostUnionArms<BotChatTreeWorker['state']>({
   running: true,
@@ -66,11 +67,17 @@ const workerSchema = lazyZodSchema(() =>
     hostId: salvagedOptional('hostId', z.string()),
     agent: salvagedOptional('agent', z.string()),
     summary: salvagedOptional('summary', z.string()),
+    createdAt: salvagedOptional('createdAt', z.number()),
+    assigneeSessionId: salvagedOptional('assigneeSessionId', z.string().nullable()),
     creatorDispatchId: salvagedOptional('creatorDispatchId', z.string().nullable()),
     creatorSessionId: salvagedOptional('creatorSessionId', z.string().nullable()),
     depth: salvagedOptional('depth', z.number()),
     phase: salvagedOptional('phase', z.enum(ORCHESTRATION_WORKER_PHASES).nullable()),
     reviewOfDispatchId: salvagedOptional('reviewOfDispatchId', z.string().nullable()),
+    reviewVerdict: salvagedOptional(
+      'reviewVerdict',
+      z.enum(ORCHESTRATION_WORKER_REVIEW_VERDICTS).nullable()
+    ),
     followUpOf: salvagedOptional('followUpOf', z.string().nullable()),
     retryOf: salvagedOptional('retryOf', z.string().nullable()),
     progressNote: salvagedOptional('progressNote', z.string().nullable()),

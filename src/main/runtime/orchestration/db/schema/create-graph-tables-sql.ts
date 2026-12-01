@@ -223,6 +223,7 @@ CREATE TABLE IF NOT EXISTS dispatch_contexts (
   progress_updated_at TEXT,
   phase               TEXT,
   review_of_dispatch_id TEXT,
+  review_verdict      TEXT,
   -- The settled Dispatch whose worker this one continues (a follow-up sent to it).
   follow_up_of_dispatch_id TEXT,
   -- Set when the worker reported with coordinator mail unread; cleared once that mail continues it.

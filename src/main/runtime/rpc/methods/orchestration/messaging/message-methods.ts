@@ -143,7 +143,8 @@ export const ORCHESTRATION_MESSAGE_METHODS = [
         const updated = db.recordWorkerProgress({
           dispatchId: grant.dispatch.id,
           ...(params.note !== undefined ? { note: params.note } : {}),
-          ...(params.phase !== undefined ? { phase: params.phase } : {})
+          ...(params.phase !== undefined ? { phase: params.phase } : {}),
+          ...(params.verdict !== undefined ? { verdict: params.verdict } : {})
         })
         const task = db.getTask(updated.task_id)
         if (!task) {
@@ -161,7 +162,10 @@ export const ORCHESTRATION_MESSAGE_METHODS = [
                   undefined
               }
             : {}),
-          ...(params.phase !== undefined ? { phase: updated.phase ?? params.phase } : {})
+          ...(params.phase !== undefined ? { phase: updated.phase ?? params.phase } : {}),
+          ...(params.verdict !== undefined
+            ? { reviewVerdict: updated.review_verdict ?? params.verdict }
+            : {})
         }
         recordMutationReceipt?.(receipt)
         return receipt

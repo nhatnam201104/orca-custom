@@ -1,6 +1,7 @@
 import type { TerminalExitCause } from '../../../../shared/terminal/pty/lifecycle/terminal-exit-cause'
 import type { OrcaSessionId } from '../../../../shared/agent-session/identity/orca-session-address'
 import type { OrchestrationWorkerPhase } from '../../../../shared/orchestration/workers/worker-phase'
+import type { OrchestrationWorkerReviewVerdict } from '../../../../shared/orchestration/workers/worker-review-verdict'
 import type { WorkerDispatchState } from './worker-dispatch/worker-dispatch-state'
 
 export const MESSAGE_TYPES = [
@@ -309,6 +310,7 @@ export type DispatchContextRow = {
   progress_updated_at: string | null
   phase: OrchestrationWorkerPhase | null
   review_of_dispatch_id: string | null
+  review_verdict: OrchestrationWorkerReviewVerdict | null
   /** The settled Dispatch whose worker this follow-up continues. */
   follow_up_of_dispatch_id: string | null
   /** When its worker reported with coordinator mail unread, until that mail continues it. */

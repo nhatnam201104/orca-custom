@@ -24,6 +24,7 @@ import {
   runScopedSessionCaller
 } from '../identity/terminal-identity'
 import { readWorkerPhaseFlag } from '../workers/worker-phase-flag'
+import { readWorkerVerdictFlag } from '../workers/worker-verdict-flag'
 
 const TASK_STATUS_VALUES = [
   'pending',
@@ -117,19 +118,23 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
     const hasStatus = flags.has('status')
     const hasNote = flags.has('note') || flags.has('note-file')
     const phase = readWorkerPhaseFlag(flags)
-    const hasPhase = phase !== undefined
-    const passive = hasNote || hasPhase
-    if (hasStatus === passive) {
+    const verdict = readWorkerVerdictFlag(flags)
+    const passiveFlag = hasNote
+      ? '--note'
+      : phase !== undefined
+        ? '--phase'
+        : verdict !== undefined
+          ? '--verdict'
+          : undefined
+    if (hasStatus === (passiveFlag !== undefined)) {
       throw new RuntimeClientError(
         'invalid_argument',
         hasStatus
-          ? hasNote
-            ? '--note is for passive worker updates and cannot be combined with --status.'
-            : '--phase is for passive worker updates and cannot be combined with --status.'
-          : 'Choose --status, --note (or --note-file) or --phase.'
+          ? `${passiveFlag} is for passive worker updates and cannot be combined with --status.`
+          : 'Choose --status, --note (or --note-file), --phase or --verdict.'
       )
     }
-    if (passive && flags.has('result')) {
+    if (passiveFlag !== undefined && flags.has('result')) {
       throw new RuntimeClientError('invalid_argument', '--result requires --status.')
     }
     let status: (typeof TASK_STATUS_VALUES)[number] | undefined
@@ -143,15 +148,16 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
       }
       status = requested
     }
-    if (passive) {
+    if (passiveFlag !== undefined) {
       const runtimeStatus = await client.call<RuntimeStatus>('status.get')
-      const capability = hasPhase
-        ? ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY
-        : ORCHESTRATION_TASK_UPDATE_NOTE_RUNTIME_CAPABILITY
+      const capability =
+        phase !== undefined || verdict !== undefined
+          ? ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY
+          : ORCHESTRATION_TASK_UPDATE_NOTE_RUNTIME_CAPABILITY
       if (!runtimeStatus.result.capabilities?.includes(capability)) {
         throw new RuntimeClientError(
           'unsupported_capability',
-          `This Orca doesn't support task-update ${hasPhase ? '--phase' : '--note'} yet.`
+          `This Orca doesn't support task-update ${passiveFlag} yet.`
         )
       }
     }
@@ -159,7 +165,9 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
     const note = hasNote ? await readTextOrFileFlag(flags, cwd, 'note', true) : undefined
     const callerTerminalHandle = await resolveCoordinatorTerminalHandle(flags, cwd, client)
     const senderPaneKey =
-      !passive || callerTerminalHandle === undefined || readInjectedAgentSessionId()
+      passiveFlag === undefined ||
+      callerTerminalHandle === undefined ||
+      readInjectedAgentSessionId()
         ? undefined
         : process.env.ORCA_PANE_KEY || undefined
     const dispatchCapability = getOptionalStringFlag(flags, 'dispatch-capability')
@@ -173,6 +181,7 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
         result: getOptionalStringFlag(flags, 'result'),
         note,
         phase,
+        verdict,
         run: getOptionalStringFlag(flags, 'run'),
         callerTerminalHandle,
         ...(senderPaneKey ? { senderPaneKey } : {})
@@ -188,7 +197,9 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
         ? `Recorded note on ${r.task.id}: ${r.progressNote}`
         : r.phase !== undefined
           ? `Recorded phase ${r.phase} on ${r.task.id}`
-          : `Updated ${r.task.id} -> ${r.task.status}`
+          : r.verdict !== undefined
+            ? `Recorded review verdict ${r.verdict} on ${r.task.id}`
+            : `Updated ${r.task.id} -> ${r.task.status}`
     )
   }
 }
