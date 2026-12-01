@@ -372,7 +372,7 @@ export function NativeChatQuestionCard({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => goTo(index - 1)}
-                className="inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-[length:calc(var(--chat-ui-size,var(--text-sm))*13/14)] font-semibold text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/45 disabled:opacity-50"
+                className="inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-[length:var(--chat-ui-size,var(--text-sm))] font-semibold text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/45 disabled:opacity-50"
               >
                 {t('components.native-chat.question.back', 'Back')}
               </button>

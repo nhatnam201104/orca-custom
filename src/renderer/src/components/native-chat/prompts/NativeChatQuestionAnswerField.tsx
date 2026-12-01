@@ -65,7 +65,7 @@ export function NativeChatQuestionAnswerField({
           onChange={(e) => onChange(e.target.value)}
           onClick={onPointerChoose}
           placeholder={placeholder}
-          className="scrollbar-sleek max-h-[12lh] min-h-16 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent [field-sizing:content] text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-default disabled:opacity-50"
+          className="scrollbar-sleek max-h-[12lh] min-h-16 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent [field-sizing:content] text-[length:calc(var(--text-sm)*16/14)] text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-default disabled:opacity-50"
         />
       ) : (
         <ImeTextarea
@@ -101,7 +101,7 @@ export function NativeChatQuestionAnswerField({
           }}
           placeholder={placeholder}
           className={cn(
-            'scrollbar-sleek max-h-[6lh] min-h-[1lh] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-sm outline-none [field-sizing:content] placeholder:text-muted-foreground focus:min-h-[2lh] disabled:cursor-default disabled:opacity-50',
+            'scrollbar-sleek max-h-[6lh] min-h-[1lh] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-[length:calc(var(--text-sm)*16/14)] outline-none [field-sizing:content] placeholder:text-muted-foreground focus:min-h-[2lh] disabled:cursor-default disabled:opacity-50',
             chosen || !value ? 'text-foreground' : 'text-muted-foreground'
           )}
         />

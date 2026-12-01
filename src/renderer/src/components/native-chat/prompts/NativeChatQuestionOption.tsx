@@ -69,7 +69,7 @@ export function NativeChatQuestionOption({
       >
         <span
           className={cn(
-            'flex size-5.5 shrink-0 items-center justify-center rounded-md text-xs font-semibold',
+            'flex size-5.5 shrink-0 items-center justify-center rounded-md text-sm font-semibold',
             selected
               ? 'bg-primary text-primary-foreground'
               : 'bg-chat-composer-surface ring-1 ring-inset ring-question-option-border'
@@ -78,7 +78,7 @@ export function NativeChatQuestionOption({
           {selected ? <Check className="size-3.5" strokeWidth={3} /> : badge}
         </span>
         <span className="min-w-0">
-          <span className="block break-words text-sm font-medium">
+          <span className="block break-words text-[length:calc(var(--text-sm)*16/14)] font-medium">
             {recommended ? <span className="sr-only">{label}</span> : null}
             <span aria-hidden={recommended || undefined}>{shown}</span>
             {recommended ? (
@@ -92,7 +92,7 @@ export function NativeChatQuestionOption({
             ) : null}
           </span>
           {description ? (
-            <span className="mt-px block whitespace-pre-wrap break-words text-[length:calc(var(--text-sm)*13/14)] leading-snug text-muted-foreground">
+            <span className="mt-0.5 block whitespace-pre-wrap break-words text-[length:calc(var(--text-sm)*15/14)] leading-snug text-muted-foreground">
               {description}
             </span>
           ) : null}
