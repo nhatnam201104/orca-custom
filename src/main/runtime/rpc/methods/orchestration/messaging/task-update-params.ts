@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../../../../../../shared/schema/lazy-zod-schema'
 import { OptionalString } from '../../../../../../shared/rpc-contract/rpc-param-primitives'
 import { ORCHESTRATION_PROGRESS_NOTE_MAX } from '../../../../../../shared/rpc-contract/orchestration/orchestration-params'
+import { ORCHESTRATION_WORKER_PHASES } from '../../../../../../shared/orchestration/workers/worker-phase'
 
 const TASK_STATUSES = ['pending', 'ready', 'dispatched', 'completed', 'failed', 'blocked'] as const
 
@@ -24,6 +25,11 @@ export const TaskUpdateParams = lazyZodSchema(() =>
           `Progress note must be at most ${ORCHESTRATION_PROGRESS_NOTE_MAX} characters.`
         )
         .optional(),
+      phase: z
+        .enum(ORCHESTRATION_WORKER_PHASES, {
+          error: `Invalid --phase; expected one of: ${ORCHESTRATION_WORKER_PHASES.join(', ')}`
+        })
+        .optional(),
       run: OptionalString,
       callerTerminalHandle: OptionalString,
       senderPaneKey: OptionalString
@@ -31,19 +37,22 @@ export const TaskUpdateParams = lazyZodSchema(() =>
     .superRefine((params, ctx) => {
       const hasStatus = params.status !== undefined
       const hasNote = params.note !== undefined
-      if (hasStatus === hasNote) {
+      const hasPhase = params.phase !== undefined
+      if (hasStatus === (hasNote || hasPhase)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: hasStatus
-            ? '--note is for passive worker updates and cannot be combined with --status.'
-            : 'Choose --status or --note.'
+            ? hasNote
+              ? '--note is for passive worker updates and cannot be combined with --status.'
+              : '--phase is for passive worker updates and cannot be combined with --status.'
+            : 'Choose --status, --note or --phase.'
         })
         return
       }
       if (hasStatus && !params.id) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Missing --id' })
       }
-      if (hasNote && params.result !== undefined) {
+      if ((hasNote || hasPhase) && params.result !== undefined) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: '--result requires --status.' })
       }
     })

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../../schema/lazy-zod-schema'
 import { OptionalFiniteNumber, OptionalString, requiredString } from '../rpc-param-primitives'
 import { CrossStoreParentRefSchema } from '../workspaces/cross-store-parent-params'
+import { ORCHESTRATION_WORKER_PHASES } from '../../orchestration/workers/worker-phase'
 
 export const OptionalWorkerLaunchPreference = lazyZodSchema(() =>
   z
@@ -43,6 +44,12 @@ export const WorkerStartParams = lazyZodSchema(() =>
       /** The question this worker is started to answer (`--for <message id>`), linked when the caller
        *  took it or reads the mailbox it sits in; otherwise the start goes ahead unlinked. */
       forQuestion: OptionalString,
+      phase: z
+        .enum(ORCHESTRATION_WORKER_PHASES, {
+          error: `Invalid --phase; expected one of: ${ORCHESTRATION_WORKER_PHASES.join(', ')}`
+        })
+        .optional(),
+      reviews: OptionalString,
       /** Only from the paired Orca coordinating this Run: its own ID for the Task this start creates or reopens. */
       adoptTaskId: OptionalString,
       /** Only from the paired Orca coordinating this Run: its own workspace, the parent of a new-child here. */

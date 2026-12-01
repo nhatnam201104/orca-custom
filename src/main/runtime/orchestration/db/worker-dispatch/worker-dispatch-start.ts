@@ -1,6 +1,7 @@
 import type { DispatchContextRow, TaskRow, WorkerDispatchRow } from '../orchestration-records'
 import { OrchestrationError } from '../../orchestration-error'
 import { ensureMutationReceiptCapacity } from '../mutation-receipts/mutation-receipt-capacity'
+import type { OrchestrationWorkerPhase } from '../../../../../shared/orchestration/workers/worker-phase'
 import { ORCHESTRATION_CONTRACT_VERSION as CURRENT_CONTRACT_VERSION } from '../../../../../shared/orchestration/orchestration-runtime-capabilities'
 import { generateId } from '../generated-id'
 import type { OrchestrationDb } from '../orchestration-db'
@@ -38,6 +39,8 @@ export function createStartingWorkerDispatch(
     launchTokenHash?: string
     retryOf?: string
     runtimeEpoch?: string
+    phase?: OrchestrationWorkerPhase
+    reviewOf?: string
     federation?: {
       environmentId: string
       environmentName: string
@@ -184,6 +187,15 @@ export function createStartingWorkerDispatch(
       retryOfDispatchId: params.retryOf ?? null,
       priorFailures,
       creatorDispatchId,
+      phase: params.phase ?? null,
+      reviewOfDispatchId:
+        params.reviewOf ??
+        [params.retryOf, params.followUpOf]
+          .map((earlier) =>
+            earlier ? this.getDispatchContextById(earlier)?.review_of_dispatch_id : null
+          )
+          .find((ref) => ref) ??
+        null,
       followUpOfDispatchId: params.followUpOf ?? null,
       originRef:
         params.originRef ??

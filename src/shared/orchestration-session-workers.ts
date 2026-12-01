@@ -1,5 +1,7 @@
 // The orchestration workers a native chat started, as its composer tray and side panel draw them.
 
+import type { OrchestrationWorkerPhase } from './orchestration/workers/worker-phase'
+
 export const ORCHESTRATION_SESSION_WORKERS_METHOD = 'orchestration.sessionWorkers'
 
 /** A result line is a glance, not the report; the full text stays in `worker-show`. */
@@ -54,6 +56,15 @@ export type OrchestrationSessionWorker = {
   /** Passive live status recorded via `orchestration task-update --note`; absent when unset or on older hosts. */
   progressNote?: string | null
   progressUpdatedAt?: number | null
+  creatorDispatchId?: string | null
+  creatorSessionId?: string | null
+  depth?: number
+  phase?: OrchestrationWorkerPhase | null
+  reviewOfDispatchId?: string | null
+  followUpOf?: string | null
+  retryOf?: string | null
+  itemRef?: string | null
+  lastActivityAt?: number
   /** Epoch ms the Dispatch started. */
   startedAt: number
   /** Epoch ms the Dispatch settled; null while it runs. */

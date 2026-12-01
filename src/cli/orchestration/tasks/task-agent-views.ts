@@ -24,6 +24,7 @@ export type TaskReceiptResult = {
   dispatchId?: string
   progressNote?: string
   progressUpdatedAt?: string
+  phase?: string
 }
 
 // The task row echoes the caller's spec back; the id, status, and optional passive note are what it acts on.
@@ -35,6 +36,7 @@ export const TASK_RECEIPT_VIEW: OrchestrationAgentView<
     dispatchId?: string
     note?: string
     updatedAt?: string
+    phase?: string
   }
 > = {
   fields: (value) => ({
@@ -42,7 +44,8 @@ export const TASK_RECEIPT_VIEW: OrchestrationAgentView<
     status: value.task.status,
     ...(value.dispatchId ? { dispatchId: value.dispatchId } : {}),
     ...(value.progressNote !== undefined ? { note: value.progressNote } : {}),
-    ...(value.progressUpdatedAt ? { updatedAt: value.progressUpdatedAt } : {})
+    ...(value.progressUpdatedAt ? { updatedAt: value.progressUpdatedAt } : {}),
+    ...(value.phase !== undefined ? { phase: value.phase } : {})
   })
 }
 

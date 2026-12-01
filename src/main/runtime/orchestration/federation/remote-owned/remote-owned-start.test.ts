@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { OrchestrationDb } from '../../db/orchestration-db'
 import { ORCHESTRATION_CHAT_LINEAGE_RUNTIME_CAPABILITY } from '../../../../../shared/orchestration/orchestration-runtime-capabilities'
 import { startsInChatLineage } from '../../../rpc/methods/orchestration/worker/start/worker-chat-lineage'
+import { refuseWorkerPhaseAndReviews } from './remote-owned-phase-refusal'
 import { forwardedChatLineage, serverStartOptions } from './remote-owned-start'
 
 type Runtime = Parameters<typeof forwardedChatLineage>[0]
@@ -59,5 +60,25 @@ describe('a chat-lineage start on a paired server', () => {
     expect(startsInChatLineage(runtime, db, claim, peer)).toBe(true)
     expect(startsInChatLineage(runtime, db, claim, session('folder:elsewhere'))).toBe(false)
     expect(startsInChatLineage(runtime, db, {}, peer)).toBe(false)
+  })
+})
+
+describe('a start a paired server runs as its own', () => {
+  it('takes no --phase or --reviews: this Orca keeps no Dispatch row of it to mark', () => {
+    const plain = { spec: 'work', from: 'term_coord' }
+    expect(() => refuseWorkerPhaseAndReviews(plain)).not.toThrow()
+    for (const marked of [{ phase: 'review' as const }, { reviews: 'ctx_1' }]) {
+      let refusal: unknown
+      try {
+        refuseWorkerPhaseAndReviews({ ...plain, ...marked })
+      } catch (error) {
+        refusal = error
+      }
+      expect(refusal).toMatchObject({
+        code: 'invalid_argument',
+        message: expect.stringContaining('--phase and --reviews cannot be used with --on'),
+        data: { effectsApplied: false }
+      })
+    }
   })
 })

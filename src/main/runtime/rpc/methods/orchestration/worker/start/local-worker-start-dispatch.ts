@@ -129,6 +129,8 @@ export function createLocalWorkerStartDispatch(
       : undefined,
     taskCreatedByRunGeneration: run.consumer_generation,
     retryOf: params.retryOf,
+    phase: params.phase,
+    reviewOf: params.reviews,
     startOptions,
     runtimeEpoch: runtime.getRuntimeId(),
     mutationReceipt: orchestrationMutation,

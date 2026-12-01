@@ -69,10 +69,12 @@ describe('v47-v48 bot dispatch migrations', () => {
   function expectCurrentSchema(path: string, seededTaskId?: string): void {
     const db = new OrchestrationDb(path)
     try {
-      expect(db.db.pragma('user_version', { simple: true })).toBe(52)
+      expect(db.db.pragma('user_version', { simple: true })).toBe(53)
       expect(db.hasColumn('dispatch_contexts', 'chat_lineage')).toBe(true)
       expect(db.hasColumn('dispatch_contexts', 'progress_note')).toBe(true)
       expect(db.hasColumn('dispatch_contexts', 'progress_updated_at')).toBe(true)
+      expect(db.hasColumn('dispatch_contexts', 'phase')).toBe(true)
+      expect(db.hasColumn('dispatch_contexts', 'review_of_dispatch_id')).toBe(true)
       expect(TAKE_COLUMNS.filter(([table, column]) => !db.hasColumn(table, column))).toEqual([])
       expect(db.hasColumn('dispatch_contexts', 'creator_turn_source')).toBe(true)
       expect(db.hasColumn('dispatch_contexts', 'origin_ref')).toBe(true)
@@ -85,6 +87,8 @@ describe('v47-v48 bot dispatch migrations', () => {
       const dispatch = createRootDispatch(db, task.id, `term_${task.id}`)
       expect(dispatch.creator_turn_source).toBeNull()
       expect(dispatch.origin_ref).toBeNull()
+      expect(dispatch.phase).toBeNull()
+      expect(dispatch.review_of_dispatch_id).toBeNull()
     } finally {
       db.close()
     }
@@ -133,6 +137,34 @@ describe('v47-v48 bot dispatch migrations', () => {
     raw.close()
 
     expectCurrentSchema(path, taskId)
+  })
+
+  it('adds worker phase columns when reopening a v52 database and preserves seeded rows', () => {
+    const path = dbPath()
+    const taskId = seedWithDispatch(path)
+    const raw = new Database(path)
+    for (const column of ['phase', 'review_of_dispatch_id'] as const) {
+      raw.exec(`ALTER TABLE dispatch_contexts DROP COLUMN ${column}`)
+    }
+    raw.pragma('user_version = 52')
+    raw.close()
+
+    expectCurrentSchema(path, taskId)
+    const db = new OrchestrationDb(path)
+    try {
+      db.db
+        .prepare(
+          "UPDATE dispatch_contexts SET phase = 'review', review_of_dispatch_id = ? WHERE task_id = ?"
+        )
+        .run('ctx_reviewed', taskId)
+      expect(db.getDispatchContext(taskId)).toMatchObject({
+        phase: 'review',
+        review_of_dispatch_id: 'ctx_reviewed',
+        assignee_handle: 'term_seeded'
+      })
+    } finally {
+      db.close()
+    }
   })
 
   it('opens a fresh database at v48, and again unchanged', () => {

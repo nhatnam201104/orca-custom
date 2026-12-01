@@ -13,6 +13,7 @@ import { isStructuredWorkerHandle } from '../../../../../../shared/orchestration
 import { workerTaskTitle } from '../../../../orchestration/workers/identity/worker-identity'
 import { chatAssigneeSessionId } from '../../../../orchestration/workers/lifecycle/chat-assignee'
 import { exposeUtcTimestamp } from '../../../../orchestration/db/utc-timestamp'
+import type { DispatchContextRow } from '../../../../orchestration/db/orchestration-records'
 import { structuredWorkerSession } from '../../../../orchestration/terminal-authority/structured-sessions/structured-worker-authority'
 import { structuredWorkerIdentities } from '../../../../orchestration/terminal-authority/structured-sessions/structured-worker-identity'
 import type { BatchedDispatchWorkerRows } from '../../../../orchestration/db/dispatch-context/batch-worker-lineage'
@@ -66,6 +67,7 @@ export function projectSessionWorker(
       ? null
       : (epochMs(dispatch?.completed_at ?? null) ?? null)
   const chatSessionId = structured?.sessionId ?? chatAssigneeSessionId(durable.agentTerminalHandle)
+  const startedAt = epochMs(dispatch?.dispatched_at ?? dispatch?.created_at ?? null) ?? Date.now()
   return {
     dispatchId: worker.dispatchId,
     taskId: worker.taskId,
@@ -90,9 +92,29 @@ export function projectSessionWorker(
           progressUpdatedAt: epochMs(dispatch.progress_updated_at)
         }
       : {}),
-    startedAt: epochMs(dispatch?.dispatched_at ?? dispatch?.created_at ?? null) ?? Date.now(),
+    ...(dispatch
+      ? {
+          creatorDispatchId: dispatch.creator_dispatch_id,
+          creatorSessionId: dispatch.creator_orca_session_id,
+          depth: dispatch.depth,
+          phase: dispatch.phase,
+          reviewOfDispatchId: dispatch.review_of_dispatch_id,
+          followUpOf: dispatch.follow_up_of_dispatch_id,
+          retryOf: dispatch.retry_of_dispatch_id,
+          itemRef: dispatch.origin_ref,
+          lastActivityAt: lastActivityMs(dispatch, startedAt)
+        }
+      : {}),
+    startedAt,
     settledAt
   }
+}
+
+function lastActivityMs(dispatch: DispatchContextRow, startedAt: number): number {
+  const stamps = [dispatch.last_heartbeat_at, dispatch.progress_updated_at, dispatch.completed_at]
+    .map((stamp) => epochMs(stamp))
+    .filter((stamp): stamp is number => stamp !== null)
+  return stamps.length > 0 ? Math.max(startedAt, ...stamps) : startedAt
 }
 
 /** A terminal worker's state comes with its fleet evidence; a chat worker binds no terminal, so its chat's row speaks. */

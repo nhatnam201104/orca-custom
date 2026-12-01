@@ -168,9 +168,9 @@ export const ORCHESTRATION_COMMAND_SPECS: CommandSpec[] = [
   },
   {
     path: ['orchestration', 'task-update'],
-    summary: 'Update a task status or passive worker note',
+    summary: 'Update a task status or a passive worker note or phase',
     usage:
-      'orca orchestration task-update [--id <task_id>] (--status <status> [--result <text>] | --note <text> | --note-file <path|->) [--run <run_id>] [--from <handle>] [--dispatch-capability <token>] [--retry-request <id>] [--json]',
+      'orca orchestration task-update [--id <task_id>] (--status <status> [--result <text>] | --note <text> | --note-file <path|->) [--phase <phase>] [--run <run_id>] [--from <handle>] [--dispatch-capability <token>] [--retry-request <id>] [--json]',
     allowedFlags: [
       ...GLOBAL_FLAGS,
       'id',
@@ -178,6 +178,7 @@ export const ORCHESTRATION_COMMAND_SPECS: CommandSpec[] = [
       'result',
       'note',
       'note-file',
+      'phase',
       'run',
       'from',
       'dispatch-capability',
@@ -187,6 +188,7 @@ export const ORCHESTRATION_COMMAND_SPECS: CommandSpec[] = [
     notes: [
       'send = always wakes the recipient; task-update --note = passive, never wakes.',
       '--note (<= 500 chars, active workers only, omit --id) records passive progress on your active Dispatch without changing status; coordinators update --status with --id.',
+      "--phase <phase> (active workers only, like --note, and it takes --note beside it) moves your worker's stage on the orchestration canvas: idea, spec, approve, code, review, rebase, pr. It never goes with --status.",
       'Valid --status values: pending, ready, dispatched, completed, failed, blocked.',
       'To cancel a Task, stop or abandon its worker, then set --status failed --result cancelled; a later worker-start --retry-of reopens it.'
     ]

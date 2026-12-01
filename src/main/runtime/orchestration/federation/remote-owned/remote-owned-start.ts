@@ -50,6 +50,7 @@ import {
   serverNeverAnswered
 } from './remote-owned-answers'
 import { lazyZodSchema } from '../../../../../shared/schema/lazy-zod-schema'
+import { refuseWorkerPhaseAndReviews } from './remote-owned-phase-refusal'
 
 type StartParams = z.infer<typeof WorkerStartParams>
 type StartContext = Pick<
@@ -153,6 +154,7 @@ export async function startRemoteOwnedWorker(
       { effectsApplied: false }
     )
   }
+  refuseWorkerPhaseAndReviews(startParams)
   const db = runtime.getOrchestrationDb()
   const attemptHere = attemptHereRetriedOnServer(db, startParams.retryOf)
   const { params, coordinator, bindRun, helperCreator, taskDeps, existingTask, withRun } =

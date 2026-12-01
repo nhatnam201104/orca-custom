@@ -1,6 +1,7 @@
 import type Database from '../../../sqlite/sync-database'
 import { DISPATCH_PANE_KEY_MATCH_SUFFIX_SQL } from './pane-key-match'
 import type { OrcaSessionId } from '../../../../shared/agent-session/identity/orca-session-address'
+import type { OrchestrationWorkerPhase } from '../../../../shared/orchestration/workers/worker-phase'
 import type { DispatchCreatorTurnSource } from './dispatch-depth'
 
 /** Centralize live-worker inserts to enforce depth; callers retain transactions, receipts and companion writes. */
@@ -40,8 +41,8 @@ const STARTING_DISPATCH_CONTEXT_SQL = `INSERT INTO dispatch_contexts (
    id, run_id, task_id, contract_version, launch_token_hash, retry_of_dispatch_id,
    creator_dispatch_id, creator_handle, creator_pane_key, creator_orca_session_id,
    creator_turn_source, depth, status, failure_count, dispatched_at, follow_up_of_dispatch_id,
-   origin_ref, for_message_id, chat_lineage
- ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, datetime('now'), ?, ?, ?, ?)`
+   origin_ref, for_message_id, chat_lineage, phase, review_of_dispatch_id
+ ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, datetime('now'), ?, ?, ?, ?, ?, ?)`
 
 const REMOTE_DISPATCH_ATTACHMENT_SQL = `INSERT INTO remote_dispatch_attachments (
    dispatch_id, home_run_id, task_id, home_peer_fingerprint, protocol_version, runtime_epoch, depth
@@ -126,6 +127,8 @@ export function insertStartingDispatchContextRow(
     originRef?: string | null
     forMessageId?: string | null
     chatLineage?: boolean
+    phase?: OrchestrationWorkerPhase | null
+    reviewOfDispatchId?: string | null
   }
 ): void {
   assertStampedDepth(params.depth)
@@ -146,7 +149,9 @@ export function insertStartingDispatchContextRow(
     params.followUpOfDispatchId ?? null,
     params.originRef ?? null,
     params.forMessageId ?? null,
-    params.chatLineage ? 1 : null
+    params.chatLineage ? 1 : null,
+    params.phase ?? null,
+    params.reviewOfDispatchId ?? null
   )
 }
 

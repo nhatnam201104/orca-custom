@@ -1,5 +1,6 @@
 import type { TerminalExitCause } from '../../../../shared/terminal/pty/lifecycle/terminal-exit-cause'
 import type { OrcaSessionId } from '../../../../shared/agent-session/identity/orca-session-address'
+import type { OrchestrationWorkerPhase } from '../../../../shared/orchestration/workers/worker-phase'
 import type { WorkerDispatchState } from './worker-dispatch/worker-dispatch-state'
 
 export const MESSAGE_TYPES = [
@@ -24,20 +25,7 @@ export type TaskStatus = 'pending' | 'ready' | 'dispatched' | 'completed' | 'fai
 
 export type DispatchStatus = 'pending' | 'dispatched' | 'completed' | 'failed' | 'circuit_broken'
 
-export type WorkerReportOutcome = 'succeeded' | 'failed'
-
-export type WorkerReportSettlement =
-  | { action: 'settled'; outcome: WorkerReportOutcome; duplicate: boolean }
-  | {
-      action: 'rejected'
-      code:
-        | 'unknown_task'
-        | 'unknown_dispatch'
-        | 'task_dispatch_mismatch'
-        | 'inactive_dispatch'
-        | 'stale_dispatch'
-      reason: string
-    }
+export type { WorkerReportOutcome, WorkerReportSettlement } from './worker-report-settlement-types'
 
 export type GateStatus = 'pending' | 'resolved' | 'timeout'
 
@@ -319,6 +307,8 @@ export type DispatchContextRow = {
   /** Concise passive progress note set by `orchestration task-update --note`; never mailed. */
   progress_note: string | null
   progress_updated_at: string | null
+  phase: OrchestrationWorkerPhase | null
+  review_of_dispatch_id: string | null
   /** The settled Dispatch whose worker this follow-up continues. */
   follow_up_of_dispatch_id: string | null
   /** When its worker reported with coordinator mail unread, until that mail continues it. */

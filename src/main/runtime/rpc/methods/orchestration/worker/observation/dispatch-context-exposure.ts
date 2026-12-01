@@ -28,6 +28,8 @@ export function exposeDispatchContext(dispatch: DispatchContextRow) {
     createdAt: dispatch.created_at,
     lastHeartbeatAt: dispatch.last_heartbeat_at,
     progressNote: dispatch.progress_note,
-    progressUpdatedAt: dispatch.progress_updated_at
+    progressUpdatedAt: dispatch.progress_updated_at,
+    phase: dispatch.phase,
+    reviewOfDispatchId: dispatch.review_of_dispatch_id
   }
 }

@@ -204,4 +204,76 @@ describe('orchestration.taskUpdate passive --note and self-dispatch invariants',
     ).rejects.toMatchObject({ code: 'dispatch_inactive' })
     expect(db.getDispatchContextById(second.dispatch.id)?.progress_note).toBeNull()
   })
+
+  it('moves an active worker between phases with task-update --phase, passively, and keeps its last phase once it settles', async () => {
+    const state = harness.setup()
+    const { db, runtime, ctx } = state
+    vi.spyOn(runtime, 'getTerminalPaneKey').mockImplementation((handle) =>
+      handle === 'term_coord'
+        ? harness.coordinatorPaneKey
+        : handle === WORKER_HANDLE
+          ? WORKER_PANE
+          : null
+    )
+    vi.spyOn(runtime, 'notifyMessageArrived').mockImplementation(() => {})
+    const changes: { dispatchId: string | null; change: string }[] = []
+    db.workerStatusListener = (dispatchId, change) => {
+      changes.push({ dispatchId, change })
+    }
+    const { task, dispatch } = startSupervisedWorker(state)
+    await harness.call(
+      'orchestration.taskUpdate',
+      { callerTerminalHandle: WORKER_HANDLE, note: 'reading the diff' },
+      ctx
+    )
+    changes.length = 0
+
+    await expect(
+      harness.call(
+        'orchestration.taskUpdate',
+        { callerTerminalHandle: WORKER_HANDLE, phase: 'review' },
+        ctx
+      )
+    ).resolves.toMatchObject({
+      task: { id: task.id, status: 'dispatched' },
+      dispatchId: dispatch.id,
+      phase: 'review'
+    })
+
+    expect(db.getDispatchContextById(dispatch.id)).toMatchObject({
+      phase: 'review',
+      progress_note: 'reading the diff'
+    })
+    expect(changes).toEqual([{ dispatchId: dispatch.id, change: 'written' }])
+    expect(db.db.prepare('SELECT COUNT(*) AS count FROM messages').get()).toEqual({ count: 0 })
+
+    await harness.call(
+      'orchestration.taskUpdate',
+      { callerTerminalHandle: WORKER_HANDLE, phase: 'pr', note: 'opened the PR' },
+      ctx
+    )
+    expect(db.getDispatchContextById(dispatch.id)).toMatchObject({
+      phase: 'pr',
+      progress_note: 'opened the PR'
+    })
+
+    await expect(
+      harness.call(
+        'orchestration.taskUpdate',
+        { id: task.id, phase: 'review', callerTerminalHandle: 'term_coord' },
+        ctx
+      )
+    ).rejects.toMatchObject({ code: 'forbidden' })
+    const params = harness.findMethod('orchestration.taskUpdate').params!
+    expect(() => params.parse({ phase: 'testing' })).toThrow(/Invalid --phase; expected one of:/)
+    expect(() => params.parse({ id: task.id, status: 'dispatched', phase: 'review' })).toThrow(
+      /--phase is for passive worker updates and cannot be combined with --status/
+    )
+
+    db.failDispatch(dispatch.id, 'done', { workerProcessExited: true })
+    expect(db.getDispatchContextById(dispatch.id)).toMatchObject({
+      phase: 'pr',
+      progress_note: null
+    })
+  })
 })

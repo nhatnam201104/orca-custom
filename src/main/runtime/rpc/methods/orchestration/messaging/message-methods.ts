@@ -139,10 +139,11 @@ export const ORCHESTRATION_MESSAGE_METHODS = [
     },
     handler: (params, { runtime, recordMutationReceipt }, grant) => {
       const db = runtime.getOrchestrationDb()
-      if (grant.kind === 'note') {
+      if (grant.kind === 'passive') {
         const updated = db.recordWorkerProgress({
           dispatchId: grant.dispatch.id,
-          note: params.note!
+          ...(params.note !== undefined ? { note: params.note } : {}),
+          ...(params.phase !== undefined ? { phase: params.phase } : {})
         })
         const task = db.getTask(updated.task_id)
         if (!task) {
@@ -151,11 +152,16 @@ export const ORCHESTRATION_MESSAGE_METHODS = [
         const receipt = {
           task,
           dispatchId: updated.id,
-          progressNote: updated.progress_note ?? params.note!,
-          progressUpdatedAt:
-            exposeUtcTimestamp(updated.progress_updated_at) ??
-            updated.progress_updated_at ??
-            undefined
+          ...(params.note !== undefined
+            ? {
+                progressNote: updated.progress_note ?? params.note,
+                progressUpdatedAt:
+                  exposeUtcTimestamp(updated.progress_updated_at) ??
+                  updated.progress_updated_at ??
+                  undefined
+              }
+            : {}),
+          ...(params.phase !== undefined ? { phase: updated.phase ?? params.phase } : {})
         }
         recordMutationReceipt?.(receipt)
         return receipt

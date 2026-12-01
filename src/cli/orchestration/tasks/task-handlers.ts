@@ -11,7 +11,10 @@ import { getOptionalStringFlag, getRequiredStringFlag } from '../../arguments/fl
 import { RuntimeClientError } from '../../runtime/connection/types'
 import { abbreviateOrchestrationTasks } from '../../../shared/orchestration/orchestration-task-summary'
 import { escapeTerminalControlCharacters } from '../../../shared/terminal/output/terminal-control-character-escape'
-import { ORCHESTRATION_TASK_UPDATE_NOTE_RUNTIME_CAPABILITY } from '../../../shared/orchestration/orchestration-runtime-capabilities'
+import {
+  ORCHESTRATION_TASK_UPDATE_NOTE_RUNTIME_CAPABILITY,
+  ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY
+} from '../../../shared/orchestration/orchestration-runtime-capabilities'
 import type { RuntimeStatus } from '../../../shared/remote-runtime/session-graph/runtime-session-contracts'
 import { readInjectedAgentSessionId } from '../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { callOrchestrationMutation } from '../recovery/mutation-request'
@@ -20,6 +23,7 @@ import {
   resolveCoordinatorTerminalHandle,
   runScopedSessionCaller
 } from '../identity/terminal-identity'
+import { readWorkerPhaseFlag } from '../workers/worker-phase-flag'
 
 const TASK_STATUS_VALUES = [
   'pending',
@@ -112,15 +116,20 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
   'orchestration task-update': async ({ flags, client, cwd, json }) => {
     const hasStatus = flags.has('status')
     const hasNote = flags.has('note') || flags.has('note-file')
-    if (hasStatus === hasNote) {
+    const phase = readWorkerPhaseFlag(flags)
+    const hasPhase = phase !== undefined
+    const passive = hasNote || hasPhase
+    if (hasStatus === passive) {
       throw new RuntimeClientError(
         'invalid_argument',
         hasStatus
-          ? '--note is for passive worker updates and cannot be combined with --status.'
-          : 'Choose --status or --note (or --note-file).'
+          ? hasNote
+            ? '--note is for passive worker updates and cannot be combined with --status.'
+            : '--phase is for passive worker updates and cannot be combined with --status.'
+          : 'Choose --status, --note (or --note-file) or --phase.'
       )
     }
-    if (hasNote && flags.has('result')) {
+    if (passive && flags.has('result')) {
       throw new RuntimeClientError('invalid_argument', '--result requires --status.')
     }
     let status: (typeof TASK_STATUS_VALUES)[number] | undefined
@@ -134,16 +143,15 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
       }
       status = requested
     }
-    if (hasNote) {
+    if (passive) {
       const runtimeStatus = await client.call<RuntimeStatus>('status.get')
-      if (
-        !runtimeStatus.result.capabilities?.includes(
-          ORCHESTRATION_TASK_UPDATE_NOTE_RUNTIME_CAPABILITY
-        )
-      ) {
+      const capability = hasPhase
+        ? ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY
+        : ORCHESTRATION_TASK_UPDATE_NOTE_RUNTIME_CAPABILITY
+      if (!runtimeStatus.result.capabilities?.includes(capability)) {
         throw new RuntimeClientError(
           'unsupported_capability',
-          "This Orca doesn't support task-update --note yet."
+          `This Orca doesn't support task-update ${hasPhase ? '--phase' : '--note'} yet.`
         )
       }
     }
@@ -151,7 +159,7 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
     const note = hasNote ? await readTextOrFileFlag(flags, cwd, 'note', true) : undefined
     const callerTerminalHandle = await resolveCoordinatorTerminalHandle(flags, cwd, client)
     const senderPaneKey =
-      !hasNote || callerTerminalHandle === undefined || readInjectedAgentSessionId()
+      !passive || callerTerminalHandle === undefined || readInjectedAgentSessionId()
         ? undefined
         : process.env.ORCA_PANE_KEY || undefined
     const dispatchCapability = getOptionalStringFlag(flags, 'dispatch-capability')
@@ -164,6 +172,7 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
         status,
         result: getOptionalStringFlag(flags, 'result'),
         note,
+        phase,
         run: getOptionalStringFlag(flags, 'run'),
         callerTerminalHandle,
         ...(senderPaneKey ? { senderPaneKey } : {})
@@ -177,7 +186,9 @@ export const ORCHESTRATION_TASK_HANDLERS: Record<string, CommandHandler> = {
     printResult(result, json, (r) =>
       r.progressNote !== undefined
         ? `Recorded note on ${r.task.id}: ${r.progressNote}`
-        : `Updated ${r.task.id} -> ${r.task.status}`
+        : r.phase !== undefined
+          ? `Recorded phase ${r.phase} on ${r.task.id}`
+          : `Updated ${r.task.id} -> ${r.task.status}`
     )
   }
 }

@@ -51,6 +51,7 @@ export const ORCHESTRATION_WORKER_START_METHODS = [
         deps: 'task',
         run: 'run',
         retryOf: 'dispatch',
+        reviews: 'dispatch',
         terminal: 'worker',
         adoptTaskId: 'task'
       }
@@ -197,6 +198,13 @@ export async function prepareWorkerStart(
     )
   }
   const db = runtime.getOrchestrationDb()
+  if (params.reviews !== undefined && !db.getDispatchContextById(params.reviews)) {
+    throw new OrchestrationError(
+      'dispatch_not_found',
+      `--reviews names Dispatch ${params.reviews}, which was not found. No effects were applied.`,
+      { effectsApplied: false }
+    )
+  }
   const coordinator = resolveOrchestrationCaller(runtime, {
     callerTerminalHandle: params.from,
     callerEvidence: orchestrationCompatibilityEvidence,

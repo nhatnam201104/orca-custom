@@ -62,15 +62,15 @@ export function taskCreateAccess(
 
 export type TaskUpdateAccessGrant =
   | { kind: 'status'; run: RunRow }
-  | { kind: 'note'; dispatch: DispatchContextRow }
+  | { kind: 'passive'; dispatch: DispatchContextRow }
 
 export function taskUpdateAccess(
   input: OrchestrationAccessRuleInput<
-    RunScopedParams & { id?: string; note?: string; senderPaneKey?: string }
+    RunScopedParams & { id?: string; note?: string; phase?: string; senderPaneKey?: string }
   >
 ): TaskUpdateAccessGrant {
   const db = input.ctx.runtime.getOrchestrationDb()
-  if (input.params.note === undefined) {
+  if (input.params.note === undefined && input.params.phase === undefined) {
     const { run } = coordinatedRunAccess(input)
     const existing = input.params.id ? db.getTask(input.params.id) : undefined
     if (!existing || existing.run_id !== run.id) {
@@ -84,9 +84,11 @@ export function taskUpdateAccess(
 
   const from = input.caller ?? input.ctx.orchestrationCaller?.address ?? 'unknown'
   if (input.ctx.orchestrationCaller?.kind === 'peer') {
-    throw new OrchestrationError('forbidden', 'Coordinators cannot set worker progress notes.', {
-      effectsApplied: false
-    })
+    throw new OrchestrationError(
+      'forbidden',
+      'Coordinators cannot set worker progress notes or phases.',
+      { effectsApplied: false }
+    )
   }
   const reporter = resolveWorkerReporterIdentity(input.ctx.runtime, db, {
     from,
@@ -107,7 +109,7 @@ export function taskUpdateAccess(
     }
     throw new OrchestrationError(
       'unsupported_remote_dispatch',
-      `Passive task-update notes are not supported for legacy remote-attached Dispatch ${remote.dispatch_id}.`,
+      `Passive task-update notes and phases are not supported for legacy remote-attached Dispatch ${remote.dispatch_id}.`,
       { effectsApplied: false }
     )
   }
@@ -125,13 +127,13 @@ export function taskUpdateAccess(
     if (coordinatesRun) {
       throw new OrchestrationError(
         'forbidden',
-        'Coordinators cannot set worker progress notes; task-update --note is only for an active worker.',
+        'Coordinators cannot set worker progress notes or phases; task-update --note and --phase are only for an active worker.',
         { effectsApplied: false }
       )
     }
     throw new OrchestrationError(
       'dispatch_inactive',
-      'task-update --note requires an active worker Dispatch.',
+      'task-update --note and --phase require an active worker Dispatch.',
       { effectsApplied: false }
     )
   }
@@ -168,7 +170,7 @@ export function taskUpdateAccess(
         processIncarnation: reporter.processIncarnation()
       })
   })
-  return { kind: 'note', dispatch: workingDispatch }
+  return { kind: 'passive', dispatch: workingDispatch }
 }
 
 export function dispatchAccess(
