@@ -13,6 +13,7 @@ export type DispatchCreatorLink = CreatedDispatch & {
   worktreeId: string | null
   /** Epoch ms it settled, else when it was created. */
   at: number
+  createdAt: number
   /** Whether it has a completion time on record: a settled row without one (written by an early failure
    *  path; adopted legacy runs are kept) has only its creation in `at`. */
   completedAtKnown: boolean
@@ -28,7 +29,7 @@ export type DispatchCreatorLink = CreatedDispatch & {
 
 export const DISPATCH_LINK_COLUMNS = `d.id, d.status, d.last_failure, d.creator_orca_session_id, d.creator_pane_key,
   d.assignee_orca_session_id, d.assignee_pane_key, COALESCE(w.worktree_id, r.worktree_id) AS worktree_id,
-  COALESCE(d.completed_at, d.created_at) AS at, d.completed_at,
+  COALESCE(d.completed_at, d.created_at) AS at, d.completed_at, d.created_at,
   COALESCE(t.task_title, t.display_name) AS title,
   NULL AS server_environment_id, NULL AS server_agent`
 export const DISPATCH_LINK_JOINS = `LEFT JOIN worker_dispatches w ON w.dispatch_id = d.id
@@ -54,6 +55,7 @@ export const REMOTE_DISPATCH_LINK_COLUMNS = `rd.dispatch_id AS id,
   NULL AS assignee_orca_session_id, NULL AS assignee_pane_key, rd.worktree_id,
   CASE WHEN ${REMOTE_LIVE} THEN rd.created_at ELSE rd.updated_at END AS at,
   CASE WHEN ${REMOTE_LIVE} THEN NULL ELSE rd.updated_at END AS completed_at,
+  rd.created_at,
   COALESCE(t.task_title, t.display_name) AS title,
   rd.environment_id AS server_environment_id, rd.agent AS server_agent`
 export const REMOTE_DISPATCH_LINK_JOINS = `LEFT JOIN tasks t ON t.id = rd.task_id
@@ -85,6 +87,7 @@ export function dispatchLinkRows(rows: unknown[]): DispatchCreatorLink[] {
             assigneePaneKey: textOrNull('assignee_pane_key' in row ? row.assignee_pane_key : null),
             worktreeId: textOrNull('worktree_id' in row ? row.worktree_id : null),
             at: sqliteUtcMs('at' in row ? row.at : null),
+            createdAt: sqliteUtcMs('created_at' in row ? row.created_at : null),
             completedAtKnown: sqliteUtcMs('completed_at' in row ? row.completed_at : null) > 0,
             lastFailure: textOrNull('last_failure' in row ? row.last_failure : null),
             title: textOrNull('title' in row ? row.title : null),

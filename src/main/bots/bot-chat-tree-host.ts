@@ -2,7 +2,11 @@
 import type { AgentStatusIpcPayload } from '../../shared/agent-status/contracts/agent-status-ipc-payload'
 import type { AgentListVerdict } from '../../shared/agent-status/presentation/agent-list-status'
 import { handedAgentRows } from '../../shared/bots/bot-activity-handed-agents'
-import type { BotChatTreeRead, BotChatTreeWorker } from '../../shared/bots/bot-chat-tree'
+import {
+  workerFactsDefaults,
+  type BotChatTreeRead,
+  type BotChatTreeWorker
+} from '../../shared/bots/bot-chat-tree'
 import {
   buildBotChatTree,
   placeBotChatDispatches,
@@ -58,6 +62,7 @@ function handedWorker(row: ReturnType<typeof handedAgentRows>[number]): BotChatT
         ? 'needs-you'
         : 'running',
     startedAt: row.at,
+    ...workerFactsDefaults(row.at, undefined),
     ...(row.workspaceId ? { worktreeId: row.workspaceId } : {}),
     ...(row.paneKey ? { paneKey: row.paneKey } : {}),
     note: 'handed-over',

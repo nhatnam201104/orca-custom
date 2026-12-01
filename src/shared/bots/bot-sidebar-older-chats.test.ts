@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BotChatTreeChat, BotChatTreeWorker } from './bot-chat-tree'
+import { workerFactsDefaults, type BotChatTreeChat, type BotChatTreeWorker } from './bot-chat-tree'
 import {
   botSidebarChatFoldTimes,
   OLDER_BOT_CHAT_AGE_MS,
@@ -22,6 +22,7 @@ const worker = (
   title: name,
   state,
   startedAt: DAYS_AGO_4,
+  ...workerFactsDefaults(DAYS_AGO_4, settledAt),
   worktreeId: name,
   ...(settledAt === undefined ? {} : { settledAt })
 })

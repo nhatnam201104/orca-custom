@@ -7,6 +7,7 @@ import type { Bot } from '../../../../shared/bot-types'
 import { mascotAvatar } from '../../../../shared/bot-avatar'
 import {
   botChatFoldKey,
+  workerFactsDefaults,
   type BotChatTreeChat,
   type BotChatTreeRead,
   type BotChatTreeWorker
@@ -53,6 +54,7 @@ export const worker = (
   title: name,
   state,
   startedAt: NOW - HOUR,
+  ...workerFactsDefaults(NOW - HOUR, undefined),
   worktreeId: `repo-1::/${name}`,
   ...(note ? { note } : {})
 })

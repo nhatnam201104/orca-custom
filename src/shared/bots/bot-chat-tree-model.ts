@@ -37,6 +37,7 @@ export type BotChatTreeDispatch = {
   failed: boolean
   /** Settled: when; else when it started. */
   at: number
+  createdAt: number
   /** Settled with no completion time on record (an early failure writer left it out): `at` is then
    *  when it was created, which orders it but dates nothing. */
   undated?: true
@@ -251,7 +252,8 @@ export function botChatTreeDispatchWorker(
             ...(dispatch.worktreeId ? { worktreeId: dispatch.worktreeId } : {})
           }
         : {}),
-      ...(dispatch.agent ? { agent: dispatch.agent } : {})
+      ...(dispatch.agent ? { agent: dispatch.agent } : {}),
+      ...orchestrationFields(undefined, dispatch)
     }
   }
   const state = workerState(worker)
@@ -275,7 +277,7 @@ export function botChatTreeDispatchWorker(
     ...(worker.summary ? { summary: worker.summary } : {}),
     ...(sessionWorkerNeverStarted(worker) ? { neverStarted: true as const } : {}),
     host: worker.host,
-    ...orchestrationFields(worker)
+    ...orchestrationFields(worker, dispatch)
   }
 }
 

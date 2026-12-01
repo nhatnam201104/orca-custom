@@ -17,6 +17,7 @@ import type { DispatchContextRow } from '../../../../orchestration/db/orchestrat
 import { structuredWorkerSession } from '../../../../orchestration/terminal-authority/structured-sessions/structured-worker-authority'
 import { structuredWorkerIdentities } from '../../../../orchestration/terminal-authority/structured-sessions/structured-worker-identity'
 import type { BatchedDispatchWorkerRows } from '../../../../orchestration/db/dispatch-context/batch-worker-lineage'
+import { workerStartOptionsModel } from '../../../../orchestration/workers/launch/worker-launch-observation'
 import { sessionWorkerBackgroundWait } from './session-worker-background-wait'
 import { sessionWorkerState } from './session-worker-state'
 
@@ -74,6 +75,7 @@ export function projectSessionWorker(
     runId: worker.runId,
     title: workerTaskTitle(task) ?? worker.taskId,
     agent: worker.provider?.id ?? provider ?? requestedAgent(workerDispatch?.start_options),
+    model: workerStartOptionsModel(workerDispatch?.start_options),
     state,
     activity: sessionWorkerActivity(worker, chatSessionId, chatStatusRows),
     ...sessionWorkerBackgroundWait(worker, state, chatSessionId, chatStatusRows),

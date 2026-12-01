@@ -1,7 +1,10 @@
 import { createElement } from 'react'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BotChatTreeWorker } from '../../../../src/shared/bots/bot-chat-tree'
+import {
+  workerFactsDefaults,
+  type BotChatTreeWorker
+} from '../../../../src/shared/bots/bot-chat-tree'
 import { botItemLinksByImportance } from '../../../../src/shared/bots/bot-item-link-order'
 import {
   botItemLinkSearch,
@@ -287,6 +290,7 @@ describe('MobileBotWorkerRow accessibility labels', () => {
     state: 'done',
     startedAt: 1_000,
     settledAt: 16_000,
+    ...workerFactsDefaults(1_000, 16_000),
     dispatchId: 'ctx_1',
     ...overrides
   })

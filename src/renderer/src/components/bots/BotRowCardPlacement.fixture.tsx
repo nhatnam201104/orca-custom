@@ -10,6 +10,7 @@ import {
   stubBotPanel
 } from '../../component-fixtures/fixture-bot-panel'
 import type { BotActivity } from '../../../../shared/bots/bot-activity-model'
+import { workerFactsDefaults } from '../../../../shared/bots/bot-chat-tree'
 import type { BotItem } from '../../../../shared/bots/bot-items'
 import { makeTestBotItem } from '../../../../shared/bots/bot-item.test-fixture'
 
@@ -102,6 +103,7 @@ const CHATS = [
         branch: 'alice/phone-one-bots-list',
         state: 'running',
         startedAt: now - 26 * min,
+        ...workerFactsDefaults(now - 26 * min, undefined),
         dispatchId: 'w1'
       }
     ]

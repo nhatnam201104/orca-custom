@@ -38,28 +38,55 @@ export type BotChatTreeWorker = {
   neverStarted?: true
   /** A terminal-only automation run, opened as a run rather than a pane. */
   run?: { automationId: string; runId: string }
-  createdAt?: number
+  createdAt: number
   assigneeSessionId?: string | null
   creatorDispatchId?: string | null
   creatorSessionId?: string | null
-  depth?: number
+  depth: number
   phase?: OrchestrationWorkerPhase | null
   reviewOfDispatchId?: string | null
   reviewVerdict?: OrchestrationWorkerReviewVerdict | null
   followUpOf?: string | null
   retryOf?: string | null
-  progressNote?: string | null
-  lastActivityAt?: number
+  progressNote: string | null
+  lastActivityAt: number
   pendingQuestion?: boolean
   itemRef?: string | null
   prUrl?: string | null
+  model: string | null
+}
+
+export type BotChatTreeWorkerFacts = Pick<
+  BotChatTreeWorker,
+  'depth' | 'createdAt' | 'lastActivityAt' | 'progressNote' | 'model'
+>
+
+export function workerFactsDefaults(
+  startedAt: number,
+  settledAt: number | undefined
+): BotChatTreeWorkerFacts {
+  return {
+    depth: 1,
+    createdAt: startedAt,
+    lastActivityAt: settledAt ?? startedAt,
+    progressNote: null,
+    model: null
+  }
 }
 
 export function orchestrationFields(
-  worker: OrchestrationSessionWorker
-): Partial<BotChatTreeWorker> {
+  worker: OrchestrationSessionWorker | undefined,
+  placement: { at: number; createdAt: number }
+): BotChatTreeWorkerFacts & Partial<BotChatTreeWorker> {
+  if (!worker) {
+    return { ...workerFactsDefaults(placement.at, undefined), createdAt: placement.createdAt }
+  }
   return {
-    ...(worker.createdAt !== undefined ? { createdAt: worker.createdAt } : {}),
+    depth: worker.depth ?? 1,
+    createdAt: worker.createdAt ?? placement.createdAt,
+    lastActivityAt: worker.lastActivityAt ?? placement.at,
+    progressNote: worker.progressNote ?? null,
+    model: worker.model ?? null,
     ...(worker.assigneeSessionId !== undefined
       ? { assigneeSessionId: worker.assigneeSessionId }
       : {}),
@@ -67,7 +94,6 @@ export function orchestrationFields(
       ? { creatorDispatchId: worker.creatorDispatchId }
       : {}),
     ...(worker.creatorSessionId !== undefined ? { creatorSessionId: worker.creatorSessionId } : {}),
-    ...(worker.depth !== undefined ? { depth: worker.depth } : {}),
     ...(worker.phase !== undefined ? { phase: worker.phase } : {}),
     ...(worker.reviewOfDispatchId !== undefined
       ? { reviewOfDispatchId: worker.reviewOfDispatchId }
@@ -75,8 +101,6 @@ export function orchestrationFields(
     ...(worker.reviewVerdict !== undefined ? { reviewVerdict: worker.reviewVerdict } : {}),
     ...(worker.followUpOf !== undefined ? { followUpOf: worker.followUpOf } : {}),
     ...(worker.retryOf !== undefined ? { retryOf: worker.retryOf } : {}),
-    ...(worker.progressNote !== undefined ? { progressNote: worker.progressNote } : {}),
-    ...(worker.lastActivityAt !== undefined ? { lastActivityAt: worker.lastActivityAt } : {}),
     ...(worker.pendingQuestion !== undefined ? { pendingQuestion: worker.pendingQuestion } : {}),
     ...(worker.itemRef !== undefined ? { itemRef: worker.itemRef } : {})
   }

@@ -57,6 +57,7 @@ export type OrchestrationSessionWorker = {
   /** Passive live status recorded via `orchestration task-update --note`; absent when unset or on older hosts. */
   progressNote?: string | null
   progressUpdatedAt?: number | null
+  model?: string | null
   createdAt?: number
   assigneeSessionId?: string | null
   creatorDispatchId?: string | null

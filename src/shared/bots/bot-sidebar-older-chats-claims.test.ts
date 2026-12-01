@@ -84,6 +84,7 @@ function read(runs: readonly Run[], chats: readonly BotChatFacts[] = CHATS): Bot
       settled: true,
       failed: run.undated === true,
       at: run.at,
+      createdAt: run.at,
       worktreeId: run.worktreeId,
       ...(run.undated ? { undated: true as const } : {})
     }

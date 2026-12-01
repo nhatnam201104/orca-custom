@@ -38,7 +38,13 @@ function createWorkerStartFixture(): WorkerReleaseFixture & {
     return { handle: `term_worker_${started}`, worktreeId: 'repo::worktree', title: 'worker' }
   })
   vi.spyOn(runtime, 'getTerminalPaneKey').mockImplementation(
-    (handle) => workerPaneKey(handle) ?? (handle === 'term_coord' ? coordinatorPaneKey : null)
+    (handle) =>
+      workerPaneKey(handle) ??
+      (handle === 'term_coord'
+        ? coordinatorPaneKey
+        : handle === 'term_coord2'
+          ? 'tab_coord2:cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+          : null)
   )
   vi.spyOn(runtime, 'getTerminalProcessIncarnation').mockImplementation((handle) =>
     workerPaneKey(handle) ? `pty-${handle}:11111111-1111-4111-8111-111111111111` : null
@@ -129,6 +135,7 @@ describe('what worker-start records for the orchestration graph', () => {
         phase: 'review',
         reviewOfDispatchId: reviewed.dispatch.id,
         reviewVerdict: null,
+        model: null,
         createdAt: expect.any(Number),
         assigneeSessionId: null,
         creatorDispatchId: null,
@@ -157,6 +164,24 @@ describe('what worker-start records for the orchestration graph', () => {
       count: 0
     })
     expect(db.db.prepare('SELECT COUNT(*) AS count FROM tasks').get()).toEqual({ count: 0 })
+  })
+
+  it('accepts a review target in another Run: a review may look back at earlier work', async () => {
+    fixture = createWorkerStartFixture()
+    const { db, start } = fixture
+    const earlier = await start({ from: 'term_coord2' })
+
+    const reviewer = await start({
+      from: 'term_coord',
+      phase: 'review',
+      reviews: earlier.dispatch.id
+    })
+
+    expect(reviewer.dispatch.run_id).not.toBe(earlier.dispatch.run_id)
+    expect(db.getDispatchContextById(reviewer.dispatch.id)).toMatchObject({
+      phase: 'review',
+      review_of_dispatch_id: earlier.dispatch.id
+    })
   })
 
   it('refuses a phase outside the allowed list', () => {

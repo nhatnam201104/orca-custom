@@ -1,6 +1,6 @@
 // An item's links as the rows its Links section draws, in order: workers, PRs and issues, other links,
 // files. A worker's PR is listed once with the PRs, beside any link to the same PR.
-import type { BotChatTreeWorker } from './bot-chat-tree'
+import { workerFactsDefaults, type BotChatTreeWorker } from './bot-chat-tree'
 import type {
   BotItemIssue,
   BotItemLinkView,
@@ -313,6 +313,7 @@ export function botItemWorkerRow(
     title: link.title ?? link.ref,
     state: botItemWorkerState(link.state),
     startedAt: link.startedAt ?? 0,
+    ...workerFactsDefaults(link.startedAt ?? 0, link.settledAt ?? undefined),
     ...(link.settledAt !== null ? { settledAt: link.settledAt } : {}),
     dispatchId: link.latest ?? link.ref,
     ...(link.neverStarted ? { neverStarted: true as const } : {}),

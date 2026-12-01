@@ -7,7 +7,10 @@ import {
   compareWorkerDockEntries,
   type WorkerDockEntry
 } from '../../../../../../src/shared/orchestration/dock/worker-dock'
-import type { BotChatTreeWorker } from '../../../../../../src/shared/bots/bot-chat-tree'
+import {
+  workerFactsDefaults,
+  type BotChatTreeWorker
+} from '../../../../../../src/shared/bots/bot-chat-tree'
 import type { Translate } from '../../../../i18n/mobile-i18n'
 import { useMobileTranslation } from '../../../../i18n/use-mobile-translation'
 import { AgentStateDot } from '../../../../agents/presentation/AgentStateDot'
@@ -108,6 +111,8 @@ function dotState(state: WorkerDockEntry['state']): AgentDotState {
 /** The Chats tab's worker row for a dock entry, so a worker reads the same in both places. */
 function treeWorker(row: DockRow): BotChatTreeWorker {
   const settled = row.state === 'failed' || row.state === 'unexpected' || row.state === 'idle'
+  const startedAt = row.startedAt ?? row.changedAt ?? Date.now()
+  const settledAt = settled && row.changedAt !== null ? row.changedAt : undefined
   return {
     key: row.id,
     title: row.title || row.name,
@@ -121,8 +126,9 @@ function treeWorker(row: DockRow): BotChatTreeWorker {
             : row.state === 'idle'
               ? 'done'
               : 'running',
-    startedAt: row.startedAt ?? row.changedAt ?? Date.now(),
-    ...(settled && row.changedAt !== null ? { settledAt: row.changedAt } : {})
+    startedAt,
+    ...workerFactsDefaults(startedAt, settledAt),
+    ...(settledAt !== undefined ? { settledAt } : {})
   }
 }
 

@@ -63,8 +63,8 @@ export const ORCHESTRATION_WORKER_COMMAND_SPECS: CommandSpec[] = [
       'Retrying a remote-owned Dispatch here keeps only --agent, not --model or --effort, because this Orca stores no start options for server-owned workers.',
       '--spec-file reads the spec from a file (relative to the current directory) or stdin (-) on this machine, so quotes and backticks need no shell escaping.',
       '--keep-open keeps the worker open after it finishes, as worker-keep-open does right after start.',
-      "--phase marks the worker's stage on the orchestration canvas: idea, spec, approve, code, review, rebase or pr. The worker moves it later with task-update --phase.",
-      '--reviews <dispatch_id> marks this worker as the reviewer of a Dispatch that already exists; any other id is refused and nothing starts.',
+      "--phase marks the worker's stage on the orchestration canvas: idea, spec, approve, code, review, rebase or pr. The worker moves it later with task-update --phase. An empty or unknown value is refused.",
+      '--reviews <dispatch_id> marks this worker as the reviewer of a Dispatch that already exists, in this Run or an earlier one; any other id, or an empty one, is refused and nothing starts.',
       'The call exits 0 for ready, and in the concise view for a start whose turn was not yet observed (--full exits 1 for anything but ready). Failed or outcome_unknown exits 1 and JSON includes stage/failedStage, setup, effects, residualResources, and recovery commands when needed.'
     ]
   },

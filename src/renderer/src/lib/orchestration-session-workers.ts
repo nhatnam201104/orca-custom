@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'r
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import { RuntimeRpcCallError } from '@/runtime/rpc/calls/runtime-rpc-result'
 import type { RuntimeClientTarget } from '../../../shared/remote-runtime/host-catalog/runtime-client-target'
+import { workersEqual } from './orchestration-session-worker-equality'
 import {
   ORCHESTRATION_SESSION_WORKERS_METHOD,
   sessionWorkerIsRunning,
@@ -54,34 +55,6 @@ function feedFor(target: RuntimeClientTarget, sessionId: string): Feed {
     feeds.set(key, feed)
   }
   return feed
-}
-
-function workersEqual(
-  a: readonly OrchestrationSessionWorker[],
-  b: readonly OrchestrationSessionWorker[]
-): boolean {
-  return a.length === b.length && a.every((worker, index) => sameWorker(worker, b[index]!))
-}
-
-function sameWorker(a: OrchestrationSessionWorker, b: OrchestrationSessionWorker): boolean {
-  return (
-    a.dispatchId === b.dispatchId &&
-    a.title === b.title &&
-    a.agent === b.agent &&
-    a.state === b.state &&
-    a.activity === b.activity &&
-    a.pendingQuestion === b.pendingQuestion &&
-    a.liveness === b.liveness &&
-    a.host === b.host &&
-    a.worktreeId === b.worktreeId &&
-    a.address === b.address &&
-    a.paneKey === b.paneKey &&
-    a.chatSessionId === b.chatSessionId &&
-    a.startedAt === b.startedAt &&
-    a.settledAt === b.settledAt &&
-    a.summary === b.summary &&
-    a.progressNote === b.progressNote
-  )
 }
 
 function schedule(feed: Feed): void {

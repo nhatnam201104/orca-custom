@@ -13,7 +13,11 @@ import type { AgentStatusEntry } from '../../../../shared/agent-status/contracts
 import { mascotAvatar } from '../../../../shared/bot-avatar'
 import type { Bot } from '../../../../shared/bot-types'
 import type { BotActivity, BotWorkerRow } from '../../../../shared/bots/bot-activity-model'
-import type { BotChatTreeChat, BotChatTreeRead } from '../../../../shared/bots/bot-chat-tree'
+import {
+  workerFactsDefaults,
+  type BotChatTreeChat,
+  type BotChatTreeRead
+} from '../../../../shared/bots/bot-chat-tree'
 import type { ExecutionHostId } from '../../../../shared/execution-host/execution-host'
 import type { Repo } from '../../../../shared/repository/repo-types'
 import {
@@ -154,6 +158,7 @@ function treeChat(
           ? ('running' as const)
           : ('needs-you' as const),
     startedAt: now - 10 * MIN,
+    ...workerFactsDefaults(now - 10 * MIN, undefined),
     worktreeId: worktreeOf(line).id,
     dispatchId: `dispatch-${line.name}`
   })

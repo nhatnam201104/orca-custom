@@ -16,6 +16,7 @@ import {
   botOwnChatTree,
   chatFoldCounts,
   chatFoldSummary,
+  workerFactsDefaults,
   type BotChatTreeChat,
   type BotChatTreeWorker
 } from '../../../src/shared/bots/bot-chat-tree'
@@ -232,6 +233,7 @@ function openChat(chat: BotChatTreeChat, actions: BotChatTreeActions) {
       title: chat.title,
       state: chat.live === 'idle' ? 'done' : 'running',
       startedAt: chat.lastActiveAt,
+      ...workerFactsDefaults(chat.lastActiveAt, undefined),
       worktreeId: run.worktreeId,
       ...(run.paneKey ? { paneKey: run.paneKey } : {})
     })
