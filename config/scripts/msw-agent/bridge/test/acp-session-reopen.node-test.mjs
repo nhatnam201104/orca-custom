@@ -9,7 +9,11 @@ test('a chat reopens in a new bridge process on its MSW conversation; delete mak
   const sessionStore = createMemorySessionStore()
   const first = bridgeWith({ sessionStore, streamFactory: openStream }).bridge
   const { sessionId } = await first.newSession({ cwd: PROJ_DIR })
-  assert.equal(sessionStore.get(sessionId), null, 'a chat without a conversation has nothing to reopen')
+  assert.equal(
+    sessionStore.get(sessionId),
+    null,
+    'a chat without a conversation has nothing to reopen'
+  )
   first.sessions.get(sessionId).conversationId = 'conv-9'
   await first.setMode({ sessionId, modeId: 'full' })
 
