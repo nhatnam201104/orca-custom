@@ -10,6 +10,7 @@ import { toRuntimeExecutionHostId } from '../execution-host/execution-host'
 import { clipActivityTitle } from './bot-activity-recorded-workers'
 import {
   CHAT_TREE_CAPS,
+  orchestrationFields,
   type BotChatTreeChat,
   type BotChatTreeRead,
   type BotChatTreeWorker
@@ -273,7 +274,8 @@ export function botChatTreeDispatchWorker(
     ...(worker.agent ? { agent: worker.agent } : {}),
     ...(worker.summary ? { summary: worker.summary } : {}),
     ...(sessionWorkerNeverStarted(worker) ? { neverStarted: true as const } : {}),
-    host: worker.host
+    host: worker.host,
+    ...orchestrationFields(worker)
   }
 }
 

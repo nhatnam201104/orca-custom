@@ -1,4 +1,6 @@
 // A bot's chats with the workers each one started nested under it: the Activity panel's and sidebar's one list.
+import type { OrchestrationWorkerPhase } from '../orchestration/workers/worker-phase'
+import type { OrchestrationSessionWorker } from '../orchestration-session-workers'
 import { isBotGroupMemberSession } from './bot-group'
 
 /** What a chat row's icon shows: Home Chat, an outside thread's mark, an automation or a side chat. */
@@ -35,6 +37,40 @@ export type BotChatTreeWorker = {
   neverStarted?: true
   /** A terminal-only automation run, opened as a run rather than a pane. */
   run?: { automationId: string; runId: string }
+  creatorDispatchId?: string | null
+  creatorSessionId?: string | null
+  depth?: number
+  phase?: OrchestrationWorkerPhase | null
+  reviewOfDispatchId?: string | null
+  followUpOf?: string | null
+  retryOf?: string | null
+  progressNote?: string | null
+  lastActivityAt?: number
+  pendingQuestion?: boolean
+  itemRef?: string | null
+  prUrl?: string | null
+}
+
+export function orchestrationFields(
+  worker: OrchestrationSessionWorker
+): Partial<BotChatTreeWorker> {
+  return {
+    ...(worker.creatorDispatchId !== undefined
+      ? { creatorDispatchId: worker.creatorDispatchId }
+      : {}),
+    ...(worker.creatorSessionId !== undefined ? { creatorSessionId: worker.creatorSessionId } : {}),
+    ...(worker.depth !== undefined ? { depth: worker.depth } : {}),
+    ...(worker.phase !== undefined ? { phase: worker.phase } : {}),
+    ...(worker.reviewOfDispatchId !== undefined
+      ? { reviewOfDispatchId: worker.reviewOfDispatchId }
+      : {}),
+    ...(worker.followUpOf !== undefined ? { followUpOf: worker.followUpOf } : {}),
+    ...(worker.retryOf !== undefined ? { retryOf: worker.retryOf } : {}),
+    ...(worker.progressNote !== undefined ? { progressNote: worker.progressNote } : {}),
+    ...(worker.lastActivityAt !== undefined ? { lastActivityAt: worker.lastActivityAt } : {}),
+    ...(worker.pendingQuestion !== undefined ? { pendingQuestion: worker.pendingQuestion } : {}),
+    ...(worker.itemRef !== undefined ? { itemRef: worker.itemRef } : {})
+  }
 }
 
 export type BotChatTreeChat = {
