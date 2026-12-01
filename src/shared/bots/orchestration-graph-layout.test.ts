@@ -421,4 +421,66 @@ describe('layoutOrchestrationGraph', () => {
     const layout = layoutOrchestrationGraph(cyclicGraph)
     expect(layout.visibleNodes.length).toBeGreaterThanOrEqual(1)
   })
+
+  it('handles deep chains iteratively without call-stack overflow and folds non-active chats on big graphs', () => {
+    const deepCount = 12_000
+    const deepRows: OrchestrationGraphRow[] = Array.from({ length: deepCount }, (_, i) =>
+      makeRow({
+        dispatchId: `d-${i}`,
+        creatorDispatchId: i === 0 ? null : `d-${i - 1}`,
+        creatorSessionId: 'c1',
+        depth: i + 1,
+        state: i === deepCount - 1 ? 'working' : 'completed'
+      })
+    )
+    const deepGraph = buildOrchestrationGraph({
+      bots: [makeBot({ id: 'lt' })],
+      chats: [makeChat({ id: 'c1', botId: 'lt', title: 'Deep' })],
+      rows: deepRows
+    })
+
+    const layout = layoutOrchestrationGraph(deepGraph)
+    expect(layout.visibleNodes).toHaveLength(deepCount + 3)
+    expect(layout.descendantCounts.get(chatNodeId('c1'))).toBe(deepCount)
+    const running = computeSubtreeFilterMatches(deepGraph, 'running')
+    expect(running.has(dispatchNodeId(`d-${deepCount - 1}`))).toBe(true)
+    expect(running.has(OWNER_NODE_ID)).toBe(true)
+
+    const bigGraph = buildOrchestrationGraph({
+      bots: [makeBot({ id: 'b1' }), makeBot({ id: 'b2' })],
+      chats: [
+        makeChat({ id: 'c-active', botId: 'b1', title: 'Running' }),
+        makeChat({ id: 'c-stopped', botId: 'b1', title: 'Stopped' }),
+        makeChat({ id: 'c-done', botId: 'b2', title: 'Done' })
+      ],
+      rows: [
+        ...Array.from({ length: 20 }, (_, i) =>
+          makeRow({
+            dispatchId: `act-${i}`,
+            creatorSessionId: 'c-active',
+            state: i === 0 ? 'working' : 'completed'
+          })
+        ),
+        ...Array.from({ length: 20 }, (_, i) =>
+          makeRow({
+            dispatchId: `stp-${i}`,
+            creatorSessionId: 'c-stopped',
+            state: 'stopped'
+          })
+        ),
+        ...Array.from({ length: 20 }, (_, i) =>
+          makeRow({
+            dispatchId: `dn-${i}`,
+            creatorSessionId: 'c-done',
+            state: 'completed'
+          })
+        )
+      ]
+    })
+
+    const collapsed = getDefaultCollapsedNodeIds(bigGraph)
+    expect(collapsed.has(chatNodeId('c-active'))).toBe(false)
+    expect(collapsed.has(chatNodeId('c-stopped'))).toBe(true)
+    expect(collapsed.has(chatNodeId('c-done'))).toBe(true)
+  })
 })

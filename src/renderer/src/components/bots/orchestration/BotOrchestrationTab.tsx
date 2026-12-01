@@ -2,13 +2,10 @@ import { useMemo, useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { useNow } from '@/lib/window-activity/use-now'
 import type { Bot } from '../../../../../shared/bot-types'
-import {
-  botNodeId,
-  buildOrchestrationGraph
-} from '../../../../../shared/bots/orchestration-graph-model'
+import { botNodeId } from '../../../../../shared/bots/orchestration-graph-model'
 import { useBotChatTree } from '../use-bot-chat-tree'
 import {
-  botChatTreeToOrchestrationInput,
+  buildBotChatTreeOrchestrationGraph,
   buildDefaultBotSubNodes
 } from './orchestration-canvas-presentation'
 import { OrchestrationCanvas } from './OrchestrationCanvas'
@@ -20,7 +17,7 @@ export default function BotOrchestrationTab({ bot }: { bot: Bot }): React.JSX.El
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
 
   const graph = useMemo(
-    () => buildOrchestrationGraph(botChatTreeToOrchestrationInput(bot, tree.chats)),
+    () => buildBotChatTreeOrchestrationGraph(bot, tree.chats),
     [bot, tree.chats]
   )
 

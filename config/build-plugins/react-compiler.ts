@@ -22,6 +22,6 @@ export function reactPluginOptions(): Options {
   }
   return {
     compiler: REACT_COMPILER_OPTIONS,
-    exclude: [/\/node_modules\//, reactCompilerExcludePattern()]
+    exclude: [/[/\\]node_modules[/\\]/, /[/\\]\.cache[/\\]vite[/\\]/, reactCompilerExcludePattern()]
   }
 }

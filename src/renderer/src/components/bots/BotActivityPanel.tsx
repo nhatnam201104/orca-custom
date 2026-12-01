@@ -64,7 +64,7 @@ function BotActivityViewToggle({
     <div className="px-2 pt-1">
       <div
         role="tablist"
-        aria-label={t('bots.activity.viewMode', 'Chế độ xem')}
+        aria-label={t('bots.activity.viewMode', 'View mode')}
         className="inline-flex items-center gap-0.5 rounded-md border border-border bg-muted p-0.5 text-xs"
       >
         <button
@@ -79,7 +79,7 @@ function BotActivityViewToggle({
               : 'text-muted-foreground hover:text-foreground'
           )}
         >
-          {t('bots.activity.viewList', 'Danh sách')}
+          {t('bots.activity.viewList', 'List')}
         </button>
         <button
           type="button"
@@ -93,7 +93,7 @@ function BotActivityViewToggle({
               : 'text-muted-foreground hover:text-foreground'
           )}
         >
-          {t('bots.orchestration.title', 'Điều phối')}
+          {t('bots.orchestration.title', 'Orchestration')}
         </button>
       </div>
     </div>

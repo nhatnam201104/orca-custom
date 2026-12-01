@@ -21,11 +21,11 @@ import {
 } from '../../../../../shared/bots/orchestration-graph-layout'
 import {
   ORCHESTRATION_PHASES,
-  UNKNOWN_PARENT_NODE_ID,
   type OrchestrationGraphNode,
   type OrchestrationGraphNodeStatus
 } from '../../../../../shared/bots/orchestration-graph-model'
 import {
+  formatOrchestrationNodeDisplayTitle,
   formatOrchestrationPhaseLabel,
   formatOrchestrationStatusLabel,
   formatRelativeActivityTime,
@@ -109,11 +109,18 @@ function ChatPhaseStepper({
   const phaseName = activePhase ? formatOrchestrationPhaseLabel(activePhase, t) : ''
   const isGate = node.aggregates.gate
   const isLive = isRunningNodeStatus(node.status) || node.aggregates.running > 0
+  const isFinalCompleted =
+    phaseIndex === ORCHESTRATION_PHASES.length - 1 &&
+    !isLive &&
+    !isGate &&
+    node.status === 'completed'
   const note =
     chatNote ??
     node.progressNote ??
-    (isGate ? t('bots.orchestration.phaseGateNote', 'chờ bạn duyệt') : null)
-  const labelText = `${phaseIndex + 1}/${ORCHESTRATION_PHASES.length} · ${phaseName}${note ? ` · ${note}` : ''}`
+    (isGate ? t('bots.orchestration.phaseGateNote', 'waiting for your approval') : null)
+  const labelText = isFinalCompleted
+    ? `${t('bots.orchestration.phaseDonePrefix', 'Done')} ${phaseIndex + 1}/${ORCHESTRATION_PHASES.length}${note ? ` · ${note}` : ` · ${phaseName}`}`
+    : `${phaseIndex + 1}/${ORCHESTRATION_PHASES.length} · ${phaseName}${note ? ` · ${note}` : ''}`
 
   return (
     <>
@@ -132,7 +139,11 @@ function ChatPhaseStepper({
           return <span key={phase} className="orchestration-phase-step" data-seg={segState} />
         })}
       </div>
-      <div className="orchestration-phase-label" data-gate={isGate ? 'true' : undefined}>
+      <div
+        className="orchestration-phase-label"
+        data-gate={isGate ? 'true' : undefined}
+        title={labelText}
+      >
         {labelText}
       </div>
     </>
@@ -141,21 +152,21 @@ function ChatPhaseStepper({
 
 function FoldButton({
   nodeId,
-  hiddenCount,
+  childCount,
   collapsed
 }: {
   nodeId: string
-  hiddenCount: number
+  childCount: number
   collapsed: boolean
 }): React.JSX.Element | null {
   const t = useTranslate()
   const toggleFold = useContext(OrchestrationFoldContext)
-  if (hiddenCount <= 0) {
+  if (childCount <= 0) {
     return null
   }
   const title = collapsed
-    ? t('bots.orchestration.unfoldBranch', 'Mở nhánh')
-    : t('bots.orchestration.foldBranch', 'Gập nhánh')
+    ? t('bots.orchestration.unfoldBranch', 'Unfold branch')
+    : t('bots.orchestration.foldBranch', 'Fold branch')
   return (
     <button
       type="button"
@@ -167,7 +178,7 @@ function FoldButton({
         toggleFold(nodeId)
       }}
     >
-      {collapsed ? `+${hiddenCount}` : '‹'}
+      {collapsed ? `+${childCount}` : '‹'}
     </button>
   )
 }
@@ -176,28 +187,15 @@ export function OrchestrationFlowNode({
   data
 }: NodeProps<OrchestrationFlowNodeType>): React.JSX.Element {
   const t = useTranslate()
-  const {
-    node,
-    childCount,
-    hiddenCount,
-    collapsed,
-    dimmed,
-    selected,
-    subtitle,
-    chatNote,
-    subs,
-    now
-  } = data
+  const { node, childCount, collapsed, dimmed, selected, subtitle, chatNote, subs, now } = data
   const family = resolveModelFamily(node.agent, node.model)
   const isDispatch = node.kind === 'worker' || node.kind === 'reviewer'
-  const showHandles = true
 
-  const displayTitle =
-    node.kind === 'owner'
-      ? t('bots.orchestration.ownerName', 'Bạn')
-      : node.id === UNKNOWN_PARENT_NODE_ID
-        ? t('bots.orchestration.unknownParentTitle', 'Không rõ người giao')
-        : node.label
+  const displayTitle = formatOrchestrationNodeDisplayTitle(node, t)
+  const botSubtitle =
+    subtitle ??
+    ([node.agent, node.model].filter(Boolean).join(' · ') ||
+      t('bots.orchestration.botLeadSub', 'bot lead'))
 
   const metaLine =
     node.kind === 'owner'
@@ -205,7 +203,7 @@ export function OrchestrationFlowNode({
       : node.kind === 'chat'
         ? (subtitle ?? t('bots.orchestration.chatSub', 'chat'))
         : node.kind === 'group'
-          ? (subtitle ?? t('bots.orchestration.unknownParentSub', 'worker cũ / chat đã /clear'))
+          ? (subtitle ?? t('bots.orchestration.unknownParentSub', 'older worker / cleared chat'))
           : [node.agent, node.model].filter(Boolean).join(' · ')
 
   const statusText = isDispatch ? formatOrchestrationStatusLabel(node.status, t) : null
@@ -222,7 +220,7 @@ export function OrchestrationFlowNode({
       data-selected={selected ? 'true' : undefined}
       data-node-id={node.id}
     >
-      {showHandles && node.depth > 0 ? (
+      {node.depth > 0 ? (
         <Handle
           id="target-left"
           type="target"
@@ -239,19 +237,20 @@ export function OrchestrationFlowNode({
             <Bot className="size-7" strokeWidth={1.8} />
           </span>
           <div className="min-w-0 flex-1 pr-3 text-left">
-            <div className="truncate text-[13.5px] font-semibold leading-tight text-foreground">
+            <div
+              className="truncate text-sm font-semibold leading-tight text-foreground"
+              title={displayTitle}
+            >
               {displayTitle}
             </div>
-            <div className="truncate text-2xs text-muted-foreground">
-              {subtitle ??
-                ([node.agent, node.model].filter(Boolean).join(' · ') ||
-                  t('bots.orchestration.botLeadSub', 'bot lead'))}
+            <div className="truncate text-2xs text-muted-foreground" title={botSubtitle}>
+              {botSubtitle}
             </div>
           </div>
           <span className="absolute top-1 right-1.5 text-3xs text-muted-foreground tabular-nums">
             {childCount}
           </span>
-          <FoldButton nodeId={node.id} hiddenCount={hiddenCount} collapsed={collapsed} />
+          <FoldButton nodeId={node.id} childCount={childCount} collapsed={collapsed} />
           {subs.map((sub, index) => {
             const leftPx = (ORCHESTRATION_BOT_NODE_WIDTH / (subs.length + 1)) * (index + 1)
             return (
@@ -296,14 +295,20 @@ export function OrchestrationFlowNode({
               </span>
             ) : null}
             {node.depth > 0 ? (
-              <FoldButton nodeId={node.id} hiddenCount={hiddenCount} collapsed={collapsed} />
+              <FoldButton nodeId={node.id} childCount={childCount} collapsed={collapsed} />
             ) : null}
           </div>
           <div className="orchestration-node-label">
-            <div className="orchestration-node-title">{displayTitle}</div>
-            {metaLine ? <div className="orchestration-node-meta">{metaLine}</div> : null}
+            <div className="orchestration-node-title" title={displayTitle}>
+              {displayTitle}
+            </div>
+            {metaLine ? (
+              <div className="orchestration-node-meta" title={metaLine}>
+                {metaLine}
+              </div>
+            ) : null}
             {stateLine ? (
-              <div className="orchestration-node-state" data-status={node.status}>
+              <div className="orchestration-node-state" data-status={node.status} title={stateLine}>
                 {stateLine}
               </div>
             ) : null}
@@ -312,7 +317,7 @@ export function OrchestrationFlowNode({
         </>
       )}
 
-      {showHandles && childCount > 0 && !collapsed ? (
+      {childCount > 0 && !collapsed ? (
         <Handle
           id="source-right"
           type="source"
@@ -349,7 +354,9 @@ export function OrchestrationSubFlowNode({
         <SubNodeGlyph iconKind={sub.iconKind} />
       </div>
       <div className="orchestration-node-label">
-        <div className="orchestration-node-title">{sub.name}</div>
+        <div className="orchestration-node-title" title={sub.name}>
+          {sub.name}
+        </div>
       </div>
     </div>
   )

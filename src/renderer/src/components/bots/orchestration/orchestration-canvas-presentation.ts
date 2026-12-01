@@ -1,15 +1,17 @@
 import type { Translate } from '@/i18n/use-translate'
-import type { Bot } from '../../../../../shared/bot-types'
-import type { BotChatTreeChat, BotChatTreeWorker } from '../../../../../shared/bots/bot-chat-tree'
-import type {
-  OrchestrationGraphInput,
-  OrchestrationGraphNode,
-  OrchestrationGraphNodeStatus,
-  OrchestrationGraphRow,
-  OrchestrationGraphRowState,
-  OrchestrationPhase,
-  OrchestrationReviewVerdict
+import {
+  UNKNOWN_PARENT_NODE_ID,
+  type OrchestrationGraphNode,
+  type OrchestrationGraphNodeKind,
+  type OrchestrationGraphNodeStatus,
+  type OrchestrationPhase
 } from '../../../../../shared/bots/orchestration-graph-model'
+
+export {
+  applyBotChatTreeLiveState,
+  botChatTreeToOrchestrationInput,
+  buildBotChatTreeOrchestrationGraph
+} from './orchestration-bot-tree-adapter'
 
 export type OrchestrationModelFamily = 'claude' | 'glm' | 'gemini' | 'neutral'
 
@@ -43,25 +45,6 @@ export type OrchestrationSubNodeData = {
 export type OrchestrationEdgeData = {
   edgeKind: 'delegate' | 'live' | 'review' | 'sub'
   dimmed: boolean
-}
-
-type OptionalS1WorkerFields = BotChatTreeWorker & {
-  creatorDispatchId?: string | null
-  creatorSessionId?: string | null
-  assigneeSessionId?: string | null
-  depth?: number
-  role?: string | null
-  model?: string | null
-  phase?: OrchestrationPhase | null
-  reviewOfDispatchId?: string | null
-  reviewVerdict?: OrchestrationReviewVerdict | null
-  followUpOf?: string | null
-  retryOf?: string | null
-  progressNote?: string | null
-  lastActivityAt?: number
-  pendingQuestion?: string | boolean | null
-  itemRef?: string | null
-  prUrl?: string | null
 }
 
 export function resolveModelFamily(
@@ -127,11 +110,11 @@ export function resolveWorkerIconKind(node: OrchestrationGraphNode): Orchestrati
 export function formatOrchestrationPhaseLabel(phase: OrchestrationPhase, t: Translate): string {
   switch (phase) {
     case 'idea':
-      return t('bots.orchestration.phase.idea', 'Ý tưởng')
+      return t('bots.orchestration.phase.idea', 'Idea')
     case 'spec':
       return t('bots.orchestration.phase.spec', 'Spec')
     case 'approve':
-      return t('bots.orchestration.phase.approve', 'Duyệt')
+      return t('bots.orchestration.phase.approve', 'Approve')
     case 'code':
       return t('bots.orchestration.phase.code', 'Code')
     case 'review':
@@ -143,30 +126,76 @@ export function formatOrchestrationPhaseLabel(phase: OrchestrationPhase, t: Tran
   }
 }
 
+export function formatOrchestrationKindLabel(
+  kind: OrchestrationGraphNodeKind,
+  t: Translate
+): string {
+  switch (kind) {
+    case 'owner':
+      return t('bots.orchestration.kind.owner', 'owner')
+    case 'bot':
+      return t('bots.orchestration.kind.bot', 'bot')
+    case 'chat':
+      return t('bots.orchestration.kind.chat', 'chat')
+    case 'worker':
+      return t('bots.orchestration.kind.worker', 'worker')
+    case 'reviewer':
+      return t('bots.orchestration.kind.reviewer', 'reviewer')
+    case 'group':
+      return t('bots.orchestration.kind.group', 'group')
+  }
+}
+
 export function formatOrchestrationStatusLabel(
   status: OrchestrationGraphNodeStatus,
   t: Translate
 ): string {
   switch (status) {
     case 'working':
-      return t('bots.orchestration.status.working', 'đang chạy')
+      return t('bots.orchestration.status.working', 'working')
     case 'completed':
-      return t('bots.orchestration.status.completed', 'xong')
+      return t('bots.orchestration.status.completed', 'done')
     case 'failed':
-      return t('bots.orchestration.status.failed', 'lỗi')
+      return t('bots.orchestration.status.failed', 'failed')
     case 'stopped':
-      return t('bots.orchestration.status.stopped', 'đã dừng')
+      return t('bots.orchestration.status.stopped', 'stopped')
     case 'asking':
-      return t('bots.orchestration.status.asking', 'chờ bạn trả lời')
+      return t('bots.orchestration.status.asking', 'waiting on you')
     case 'pass':
       return t('bots.orchestration.status.pass', 'PASS')
     case 'fail':
       return t('bots.orchestration.status.fail', 'FAIL')
     case 'unverifiable':
-      return t('bots.orchestration.status.unverifiable', 'không rõ')
+      return t('bots.orchestration.status.unverifiable', 'unknown')
     case 'idle':
-      return t('bots.orchestration.status.idle', 'nhàn')
+      return t('bots.orchestration.status.idle', 'idle')
   }
+}
+
+export function formatOrchestrationNodeDisplayTitle(
+  node: Pick<OrchestrationGraphNode, 'id' | 'kind' | 'label'>,
+  t: Translate
+): string {
+  if (node.kind === 'owner') {
+    return t('bots.orchestration.ownerName', 'You')
+  }
+  if (node.id === UNKNOWN_PARENT_NODE_ID) {
+    return t('bots.orchestration.unknownParentTitle', 'Unknown parent')
+  }
+  return node.label
+}
+
+export function formatOrchestrationNodeAriaLabel(
+  node: Pick<OrchestrationGraphNode, 'id' | 'kind' | 'label' | 'status' | 'aggregates'>,
+  t: Translate
+): string {
+  const title = formatOrchestrationNodeDisplayTitle(node, t)
+  const kind = formatOrchestrationKindLabel(node.kind, t)
+  const status =
+    node.kind === 'chat' && node.aggregates.gate
+      ? t('bots.orchestration.phaseGateNote', 'waiting for your approval')
+      : formatOrchestrationStatusLabel(node.status, t)
+  return `${title}, ${kind}, ${status}`
 }
 
 export function formatRelativeActivityTime(
@@ -179,19 +208,19 @@ export function formatRelativeActivityTime(
   }
   const diffSec = Math.max(1, Math.floor((now - lastActivityAt) / 1000))
   if (diffSec < 60) {
-    return t('bots.orchestration.time.seconds', '{{count}} giây', { count: diffSec })
+    return t('bots.orchestration.time.seconds', '{{count}}s', { count: diffSec })
   }
   if (diffSec < 3600) {
-    return t('bots.orchestration.time.minutes', '{{count}} phút', {
+    return t('bots.orchestration.time.minutes', '{{count}}m', {
       count: Math.floor(diffSec / 60)
     })
   }
   if (diffSec < 86400) {
-    return t('bots.orchestration.time.hours', '{{count}} giờ', {
+    return t('bots.orchestration.time.hours', '{{count}}h', {
       count: Math.floor(diffSec / 3600)
     })
   }
-  return t('bots.orchestration.time.days', '{{count}} ngày', {
+  return t('bots.orchestration.time.days', '{{count}}d', {
     count: Math.floor(diffSec / 86400)
   })
 }
@@ -223,66 +252,4 @@ export function buildDefaultBotSubNodes(
       iconKind: 'skill'
     }
   ]
-}
-
-function mapChatWorkerState(state: BotChatTreeWorker['state']): OrchestrationGraphRowState {
-  switch (state) {
-    case 'running':
-      return 'working'
-    case 'needs-you':
-    case 'asking-bot':
-      return 'asking'
-    case 'unreachable':
-      return 'unverifiable'
-    case 'done':
-      return 'completed'
-    case 'failed':
-      return 'failed'
-  }
-}
-
-export function botChatTreeToOrchestrationInput(
-  bot: Pick<Bot, 'id' | 'name' | 'agent'>,
-  chats: readonly BotChatTreeChat[]
-): OrchestrationGraphInput {
-  const rows: OrchestrationGraphRow[] = []
-  for (const chat of chats) {
-    for (const worker of [...chat.running, ...chat.finished]) {
-      const s1: OptionalS1WorkerFields = worker
-      const dispatchId = worker.dispatchId ?? worker.key
-      rows.push({
-        dispatchId,
-        creatorDispatchId: s1.creatorDispatchId ?? null,
-        creatorSessionId: s1.creatorSessionId ?? chat.chatId,
-        assigneeSessionId: s1.assigneeSessionId ?? null,
-        depth: s1.depth ?? 1,
-        role: s1.role ?? null,
-        agent: worker.agent ?? null,
-        model: s1.model ?? null,
-        state: mapChatWorkerState(worker.state),
-        title: worker.title,
-        progressNote: s1.progressNote ?? worker.summary ?? null,
-        createdAt: worker.startedAt,
-        lastActivityAt: s1.lastActivityAt ?? worker.settledAt ?? worker.startedAt,
-        phase: s1.phase ?? null,
-        reviewOfDispatchId: s1.reviewOfDispatchId ?? null,
-        reviewVerdict: s1.reviewVerdict ?? null,
-        itemRef: s1.itemRef ?? null,
-        prUrl: s1.prUrl ?? null,
-        pendingQuestion: s1.pendingQuestion ?? (worker.state === 'needs-you' ? true : null),
-        followUpOf: s1.followUpOf ?? null,
-        retryOf: s1.retryOf ?? null
-      })
-    }
-  }
-  return {
-    bots: [{ id: bot.id, name: bot.name, agent: bot.agent, model: null }],
-    chats: chats.map((chat) => ({
-      id: chat.chatId,
-      botId: bot.id,
-      title: chat.title,
-      liveSessionId: chat.liveSessionId ?? null
-    })),
-    rows
-  }
 }

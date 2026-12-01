@@ -41,7 +41,7 @@ export function nodeMatchesOrchestrationFilter(
   if (node.kind === 'worker' || node.kind === 'reviewer') {
     return isActiveDispatchAttention(node)
   }
-  return node.aggregates.attention > 0 || node.aggregates.gate
+  return node.status === 'asking' || node.aggregates.attention > 0 || node.aggregates.gate
 }
 
 export function computeSubtreeFilterMatches(
@@ -69,32 +69,64 @@ export function computeSubtreeFilterMatches(
   }
 
   const matched = new Set<string>()
-  const visited = new Set<string>()
+  const visitState = new Map<string, 'on-stack' | 'resolved'>()
+  const stackIds: string[] = []
+  const stackExpanded: boolean[] = []
 
-  function visit(nodeId: string): boolean {
-    if (visited.has(nodeId)) {
-      return matched.has(nodeId)
+  for (const root of graph.nodes) {
+    if (visitState.has(root.id)) {
+      continue
     }
-    visited.add(nodeId)
-    const node = nodeById.get(nodeId)
-    if (!node) {
-      return false
-    }
-    let selfOrChildMatches = nodeMatchesOrchestrationFilter(node, filter)
-    for (const child of childrenByParent.get(nodeId) ?? []) {
-      if (visit(child.id)) {
-        selfOrChildMatches = true
+    stackIds.push(root.id)
+    stackExpanded.push(false)
+
+    while (stackIds.length > 0) {
+      const nodeId = stackIds.pop()
+      const expanded = stackExpanded.pop()
+      if (nodeId === undefined) {
+        continue
       }
+      if (!expanded) {
+        if (visitState.has(nodeId)) {
+          continue
+        }
+        visitState.set(nodeId, 'on-stack')
+        stackIds.push(nodeId)
+        stackExpanded.push(true)
+        const children = childrenByParent.get(nodeId)
+        if (children) {
+          for (let i = children.length - 1; i >= 0; i -= 1) {
+            const child = children[i]
+            if (child && !visitState.has(child.id)) {
+              stackIds.push(child.id)
+              stackExpanded.push(false)
+            }
+          }
+        }
+        continue
+      }
+
+      const node = nodeById.get(nodeId)
+      if (!node) {
+        visitState.set(nodeId, 'resolved')
+        continue
+      }
+      let selfOrChildMatches = nodeMatchesOrchestrationFilter(node, filter)
+      if (!selfOrChildMatches) {
+        for (const child of childrenByParent.get(nodeId) ?? []) {
+          if (matched.has(child.id)) {
+            selfOrChildMatches = true
+            break
+          }
+        }
+      }
+      if (selfOrChildMatches || node.depth === 0) {
+        matched.add(nodeId)
+      }
+      visitState.set(nodeId, 'resolved')
     }
-    if (selfOrChildMatches || node.depth === 0) {
-      matched.add(nodeId)
-    }
-    return selfOrChildMatches
   }
 
-  for (const node of graph.nodes) {
-    visit(node.id)
-  }
   return matched
 }
 
@@ -104,6 +136,12 @@ export function computeOrchestrationStats(graph: OrchestrationGraph): Orchestrat
   let failed = 0
   let completed = 0
   for (const node of graph.nodes) {
+    if (node.kind === 'chat') {
+      if (node.status === 'asking') {
+        asking += 1
+      }
+      continue
+    }
     if (node.kind !== 'worker' && node.kind !== 'reviewer') {
       continue
     }

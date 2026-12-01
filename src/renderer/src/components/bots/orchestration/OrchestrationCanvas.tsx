@@ -1,4 +1,7 @@
-import { useCallback, useMemo, useState } from 'react'
+import '@xyflow/react/dist/style.css'
+import '../../../assets/orchestration-canvas.css'
+
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -8,7 +11,6 @@ import {
   type EdgeTypes,
   type NodeTypes
 } from '@xyflow/react'
-import { Maximize2, Minus, Plus } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { useTranslate } from '@/i18n/use-translate'
 import { useNow } from '@/lib/window-activity/use-now'
@@ -16,6 +18,7 @@ import {
   computeOrchestrationStats,
   computeSubtreeFilterMatches,
   getDefaultCollapsedNodeIds,
+  isBigOrchestrationGraph,
   layoutOrchestrationGraph,
   type OrchestrationFilter
 } from '../../../../../shared/bots/orchestration-graph-layout'
@@ -25,6 +28,18 @@ import {
   buildDefaultBotSubNodes,
   type OrchestrationBotSubNode
 } from './orchestration-canvas-presentation'
+import {
+  computeInitialOrchestrationViewport,
+  computeUnfoldRevealViewport,
+  ORCHESTRATION_CANVAS_MAX_ZOOM,
+  ORCHESTRATION_CANVAS_MIN_ZOOM
+} from './orchestration-canvas-viewport'
+import {
+  CanvasHeaderBar,
+  CanvasLegendBar,
+  CanvasViewportControls,
+  viewportTransitionDuration
+} from './OrchestrationCanvasChrome'
 import { OrchestrationCanvasEdge } from './OrchestrationCanvasEdge'
 import {
   OrchestrationFlowNode,
@@ -41,12 +56,6 @@ const EDGE_TYPES: EdgeTypes = {
   orchestrationEdge: OrchestrationCanvasEdge
 }
 
-const FIT_VIEW_OPTIONS = {
-  padding: 0.12,
-  minZoom: 0.45,
-  maxZoom: 1
-} as const
-
 export type OrchestrationCanvasProps = {
   graph: OrchestrationGraph
   botSubs?: ReadonlyMap<string, readonly OrchestrationBotSubNode[]>
@@ -62,76 +71,19 @@ export type OrchestrationCanvasProps = {
   className?: string
 }
 
-function CanvasViewportControls(): React.JSX.Element {
-  const t = useTranslate()
-  const { zoomIn, zoomOut, fitView } = useReactFlow()
-  const zoomInLabel = t('bots.orchestration.zoomIn', 'Phóng to')
-  const zoomOutLabel = t('bots.orchestration.zoomOut', 'Thu nhỏ')
-  const fitLabel = t('bots.orchestration.fitView', 'Vừa khung')
-
-  return (
-    <div className="absolute bottom-3 left-3 z-10 flex gap-1">
-      <button
-        type="button"
-        className="orchestration-ctrl-btn"
-        title={zoomInLabel}
-        aria-label={zoomInLabel}
-        onClick={() => void zoomIn({ duration: 150 })}
-      >
-        <Plus className="size-3.5" />
-      </button>
-      <button
-        type="button"
-        className="orchestration-ctrl-btn"
-        title={zoomOutLabel}
-        aria-label={zoomOutLabel}
-        onClick={() => void zoomOut({ duration: 150 })}
-      >
-        <Minus className="size-3.5" />
-      </button>
-      <button
-        type="button"
-        className="orchestration-ctrl-btn"
-        title={fitLabel}
-        aria-label={fitLabel}
-        onClick={() => void fitView({ ...FIT_VIEW_OPTIONS, duration: 150 })}
-      >
-        <Maximize2 className="size-3.5" />
-      </button>
-    </div>
-  )
-}
-
-function CanvasLegend(): React.JSX.Element {
-  const t = useTranslate()
-  return (
-    <div className="pointer-events-none absolute right-3 bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-md border border-border bg-card/95 px-2.5 py-1.5 text-2xs text-muted-foreground">
-      <div className="flex items-center gap-1.5">
-        <svg width="26" height="8" aria-hidden>
-          <path d="M0 4H26" className="orchestration-edge" data-kind="delegate" />
-        </svg>
-        <span>{t('bots.orchestration.legend.delegate', 'giao việc')}</span>
-      </div>
-      <div className="flex items-center gap-1.5">
-        <svg width="26" height="8" aria-hidden>
-          <path d="M0 4H26" className="orchestration-edge" data-kind="live" />
-        </svg>
-        <span>{t('bots.orchestration.legend.running', 'đang chạy')}</span>
-      </div>
-      <div className="flex items-center gap-1.5">
-        <svg width="26" height="8" aria-hidden>
-          <path d="M0 4H26" className="orchestration-edge" data-kind="review" />
-        </svg>
-        <span>{t('bots.orchestration.legend.review', 'review')}</span>
-      </div>
-      <div className="flex items-center gap-1.5">
-        <svg width="26" height="8" aria-hidden>
-          <path d="M0 4H26" className="orchestration-edge" data-kind="sub" />
-        </svg>
-        <span>{t('bots.orchestration.legend.sub', 'model · memory · skill')}</span>
-      </div>
-    </div>
-  )
+function buildCollapsedNodeIdSet(
+  defaultCollapsed: ReadonlySet<string>,
+  foldOverrides: ReadonlyMap<string, boolean>
+): Set<string> {
+  const next = new Set(defaultCollapsed)
+  for (const [id, folded] of foldOverrides) {
+    if (folded) {
+      next.add(id)
+    } else {
+      next.delete(id)
+    }
+  }
+  return next
 }
 
 function OrchestrationCanvasInner({
@@ -149,9 +101,12 @@ function OrchestrationCanvasInner({
   className
 }: OrchestrationCanvasProps): React.JSX.Element {
   const t = useTranslate()
+  const { getViewport, setViewport } = useReactFlow()
+  const paneRef = useRef<HTMLDivElement | null>(null)
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(defaultSelectedNodeId)
   const [internalFilter, setInternalFilter] = useState<OrchestrationFilter>(defaultFilter)
   const [foldOverrides, setFoldOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map())
+  const [legendOpen, setLegendOpen] = useState(false)
 
   const selectedNodeId =
     controlledSelectedNodeId !== undefined ? controlledSelectedNodeId : internalSelectedId
@@ -180,30 +135,10 @@ function OrchestrationCanvasInner({
   )
 
   const defaultCollapsed = useMemo(() => getDefaultCollapsedNodeIds(graph), [graph])
-  const collapsedIds = useMemo(() => {
-    const next = new Set(defaultCollapsed)
-    for (const [id, folded] of foldOverrides) {
-      if (folded) {
-        next.add(id)
-      } else {
-        next.delete(id)
-      }
-    }
-    return next
-  }, [defaultCollapsed, foldOverrides])
-
-  const toggleFold = useCallback(
-    (nodeId: string): void => {
-      setFoldOverrides((current) => {
-        const currentlyFolded = current.has(nodeId)
-          ? (current.get(nodeId) ?? false)
-          : defaultCollapsed.has(nodeId)
-        const next = new Map(current)
-        next.set(nodeId, !currentlyFolded)
-        return next
-      })
-    },
-    [defaultCollapsed]
+  const bigGraph = useMemo(() => isBigOrchestrationGraph(graph), [graph])
+  const collapsedIds = useMemo(
+    () => buildCollapsedNodeIdSet(defaultCollapsed, foldOverrides),
+    [defaultCollapsed, foldOverrides]
   )
 
   const resolvedBotSubs = useMemo(() => {
@@ -230,12 +165,85 @@ function OrchestrationCanvasInner({
     [graph, collapsedIds, botSubCounts]
   )
 
+  const defaultViewport = useMemo(
+    () =>
+      computeInitialOrchestrationViewport({
+        layout,
+        botSubCounts,
+        paneWidth: 1100,
+        paneHeight: 684,
+        bigGraph,
+        focusNodeId: selectedNodeId
+      }) ?? { x: 28, y: 20, zoom: 1 },
+    [layout, botSubCounts, bigGraph, selectedNodeId]
+  )
+
+  const handleFlowInit = useCallback((): void => {
+    const pane = paneRef.current
+    if (!pane || pane.clientWidth <= 0 || pane.clientHeight <= 0) {
+      return
+    }
+    const target = computeInitialOrchestrationViewport({
+      layout,
+      botSubCounts,
+      paneWidth: pane.clientWidth,
+      paneHeight: pane.clientHeight,
+      bigGraph,
+      focusNodeId: selectedNodeId
+    })
+    if (target) {
+      requestAnimationFrame(() => {
+        void setViewport(target, { duration: 0 })
+      })
+    }
+  }, [layout, botSubCounts, bigGraph, selectedNodeId, setViewport])
+
+  const toggleFold = useCallback(
+    (nodeId: string): void => {
+      const currentlyFolded = foldOverrides.has(nodeId)
+        ? (foldOverrides.get(nodeId) ?? false)
+        : defaultCollapsed.has(nodeId)
+      const nextFolded = !currentlyFolded
+      const nextOverrides = new Map(foldOverrides)
+      nextOverrides.set(nodeId, nextFolded)
+      setFoldOverrides(nextOverrides)
+
+      if (nextFolded) {
+        return
+      }
+      const pane = paneRef.current
+      if (!pane || pane.clientWidth <= 0 || pane.clientHeight <= 0) {
+        return
+      }
+      const nextCollapsed = buildCollapsedNodeIdSet(defaultCollapsed, nextOverrides)
+      const nextLayout = layoutOrchestrationGraph(graph, {
+        collapsedIds: nextCollapsed,
+        botSubCounts
+      })
+      const target = computeUnfoldRevealViewport({
+        nodeId,
+        layout: nextLayout,
+        botSubCounts,
+        currentViewport: getViewport(),
+        paneWidth: pane.clientWidth,
+        paneHeight: pane.clientHeight
+      })
+      if (target) {
+        requestAnimationFrame(() => {
+          void setViewport(target, { duration: viewportTransitionDuration() })
+        })
+      }
+    },
+    [graph, botSubCounts, defaultCollapsed, foldOverrides, getViewport, setViewport]
+  )
+
   const filterMatches = useMemo(() => computeSubtreeFilterMatches(graph, filter), [graph, filter])
   const stats = useMemo(() => computeOrchestrationStats(graph), [graph])
 
   const { flowNodes, flowEdges } = useMemo(
     () =>
       buildOrchestrationFlowElements({
+        graph,
         layout,
         filter,
         filterMatches,
@@ -244,9 +252,11 @@ function OrchestrationCanvasInner({
         selectedNodeId,
         botSubtitles,
         chatNotes,
-        now
+        now,
+        t
       }),
     [
+      graph,
       layout,
       filter,
       filterMatches,
@@ -255,15 +265,37 @@ function OrchestrationCanvasInner({
       selectedNodeId,
       botSubtitles,
       chatNotes,
-      now
+      now,
+      t
     ]
   )
 
-  const filterOptions: readonly { id: OrchestrationFilter; label: string }[] = [
-    { id: 'all', label: t('bots.orchestration.filter.all', 'Tất cả') },
-    { id: 'running', label: t('bots.orchestration.filter.running', 'Đang chạy') },
-    { id: 'attention', label: t('bots.orchestration.filter.attention', 'Cần chú ý') }
-  ]
+  const handlePaneKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>): void => {
+      const target = event.target
+      if (!(target instanceof HTMLElement) || !target.classList.contains('react-flow__node')) {
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setSelectedId(null)
+        return
+      }
+      if (event.key !== 'Enter' && event.key !== ' ') {
+        return
+      }
+      const nodeId = target.dataset.id
+      if (!nodeId || !target.classList.contains('react-flow__node-orchestrationNode')) {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      setSelectedId(nodeId)
+    },
+    [setSelectedId]
+  )
+
+  const legendBarId = 'orchestration-canvas-legend'
 
   return (
     <div
@@ -272,59 +304,40 @@ function OrchestrationCanvasInner({
         className
       )}
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs">
-        <span className="mr-1.5 text-sm font-semibold text-foreground">
-          {t('bots.orchestration.title', 'Điều phối')}
-        </span>
-        {filterOptions.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            className="orchestration-chip"
-            data-active={filter === option.id ? 'true' : undefined}
-            aria-pressed={filter === option.id}
-            onClick={() => setFilter(option.id)}
-          >
-            {option.label}
-          </button>
-        ))}
-        <div className="ml-auto flex flex-wrap gap-3.5 text-muted-foreground tabular-nums">
-          <span>
-            <b className="text-foreground">{stats.working}</b>{' '}
-            {t('bots.orchestration.stats.working', 'đang chạy')}
-          </span>
-          <span>
-            <b className="text-foreground">{stats.asking}</b>{' '}
-            {t('bots.orchestration.stats.asking', 'chờ bạn')}
-          </span>
-          <span>
-            <b className="text-foreground">{stats.failed}</b>{' '}
-            {t('bots.orchestration.stats.failed', 'lỗi')}
-          </span>
-          <span>
-            <b className="text-foreground">{stats.completed}</b>{' '}
-            {t('bots.orchestration.stats.completed', 'xong')}
-          </span>
-        </div>
-      </div>
+      <CanvasHeaderBar
+        filter={filter}
+        onSelectFilter={setFilter}
+        legendOpen={legendOpen}
+        onToggleLegend={() => setLegendOpen((current) => !current)}
+        legendBarId={legendBarId}
+        stats={stats}
+      />
 
-      <div className="relative min-h-0 flex-1 overflow-hidden bg-background">
+      <div
+        ref={paneRef}
+        className="relative min-h-0 flex-1 overflow-hidden bg-background"
+        onKeyDown={handlePaneKeyDown}
+      >
         <OrchestrationFoldContext.Provider value={toggleFold}>
           <ReactFlow
             nodes={flowNodes}
             edges={flowEdges}
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
+            onlyRenderVisibleElements
             nodesDraggable={false}
             nodesConnectable={false}
+            nodesFocusable
+            edgesFocusable={false}
             elementsSelectable={false}
+            panActivationKeyCode={null}
             panOnDrag
             zoomOnScroll
-            minZoom={0.3}
-            maxZoom={2.2}
-            fitView
-            fitViewOptions={FIT_VIEW_OPTIONS}
+            minZoom={ORCHESTRATION_CANVAS_MIN_ZOOM}
+            maxZoom={ORCHESTRATION_CANVAS_MAX_ZOOM}
+            defaultViewport={defaultViewport}
             proOptions={{ hideAttribution: true }}
+            onInit={handleFlowInit}
             onNodeClick={(_event, flowNode) => {
               if (flowNode.type === 'orchestrationNode') {
                 setSelectedId(flowNode.id)
@@ -336,8 +349,8 @@ function OrchestrationCanvasInner({
             <CanvasViewportControls />
           </ReactFlow>
         </OrchestrationFoldContext.Provider>
-        <CanvasLegend />
       </div>
+      <CanvasLegendBar id={legendBarId} open={legendOpen} />
     </div>
   )
 }

@@ -28325,8 +28325,8 @@
       "askedCoordinator": "Asked {{name}} a question",
       "waitsOnBackground": "Waiting on its background task",
       "chat": "Chat",
-      "viewMode": "Chế độ xem",
-      "viewList": "Danh sách"
+      "viewMode": "View mode",
+      "viewList": "List"
     },
     "workspaces": {
       "showMore": "Show {{count}} more",
@@ -31174,33 +31174,41 @@
       }
     },
     "orchestration": {
-      "title": "Điều phối",
+      "title": "Orchestration",
       "botLeadSub": "bot lead",
+      "kind": {
+        "owner": "owner",
+        "bot": "bot",
+        "chat": "chat",
+        "worker": "worker",
+        "reviewer": "reviewer",
+        "group": "group"
+      },
       "phase": {
-        "idea": "Ý tưởng",
+        "idea": "Idea",
         "spec": "Spec",
-        "approve": "Duyệt",
+        "approve": "Approve",
         "code": "Code",
         "review": "Review",
         "rebase": "Rebase",
         "pr": "PR"
       },
       "status": {
-        "working": "đang chạy",
-        "completed": "xong",
-        "failed": "lỗi",
-        "stopped": "đã dừng",
-        "asking": "chờ bạn trả lời",
+        "working": "working",
+        "completed": "done",
+        "failed": "failed",
+        "stopped": "stopped",
+        "asking": "waiting on you",
         "pass": "PASS",
         "fail": "FAIL",
-        "unverifiable": "không rõ",
-        "idle": "nhàn"
+        "unverifiable": "unknown",
+        "idle": "idle"
       },
       "time": {
-        "seconds": "{{count}} giây",
-        "minutes": "{{count}} phút",
-        "hours": "{{count}} giờ",
-        "days": "{{count}} ngày"
+        "seconds": "{{count}}s",
+        "minutes": "{{count}}m",
+        "hours": "{{count}}h",
+        "days": "{{count}}d"
       },
       "port": {
         "model": "Model",
@@ -31210,34 +31218,36 @@
       "skill": {
         "default": "skills"
       },
-      "zoomIn": "Phóng to",
-      "zoomOut": "Thu nhỏ",
-      "fitView": "Vừa khung",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "fitView": "Fit view",
       "legend": {
-        "delegate": "giao việc",
-        "running": "đang chạy",
+        "toggle": "Legend",
+        "delegate": "delegated",
+        "running": "running",
         "review": "review",
         "sub": "model · memory · skill"
       },
       "filter": {
-        "all": "Tất cả",
-        "running": "Đang chạy",
-        "attention": "Cần chú ý"
+        "all": "All",
+        "running": "Running",
+        "attention": "Needs attention"
       },
       "stats": {
-        "working": "đang chạy",
-        "asking": "chờ bạn",
-        "failed": "lỗi",
-        "completed": "xong"
+        "working": "running",
+        "asking": "waiting on you",
+        "failed": "failed",
+        "completed": "done"
       },
-      "phaseGateNote": "chờ bạn duyệt",
-      "unfoldBranch": "Mở nhánh",
-      "foldBranch": "Gập nhánh",
-      "ownerName": "Bạn",
-      "unknownParentTitle": "Không rõ người giao",
+      "phaseDonePrefix": "Done",
+      "phaseGateNote": "waiting for your approval",
+      "unfoldBranch": "Unfold branch",
+      "foldBranch": "Fold branch",
+      "ownerName": "You",
+      "unknownParentTitle": "Unknown parent",
       "ownerSub": "owner",
       "chatSub": "chat",
-      "unknownParentSub": "worker cũ / chat đã /clear"
+      "unknownParentSub": "older worker / cleared chat"
     }
   },
   "plugins": {

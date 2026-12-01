@@ -6,6 +6,12 @@ import {
 } from './orchestration-graph-types'
 
 export {
+  getDefaultCollapsedNodeIds,
+  isBigOrchestrationGraph,
+  ORCHESTRATION_BIG_GRAPH_NODE_THRESHOLD
+} from './orchestration-graph-collapse'
+
+export {
   computeOrchestrationStats,
   computeSubtreeFilterMatches,
   isAttentionNodeStatus,
@@ -17,10 +23,10 @@ export {
 
 export const ORCHESTRATION_COLUMN_X = [0, 210, 520, 740, 980] as const
 export const ORCHESTRATION_DEEP_COLUMN_STEP = 240
-export const ORCHESTRATION_ROW_HEIGHT = 152
-export const ORCHESTRATION_BOT_SUB_GAP = 104
-export const ORCHESTRATION_BOT_SUB_CLEARANCE = 76
-export const ORCHESTRATION_GROUP_GAP = 28
+export const ORCHESTRATION_ROW_HEIGHT = 146
+export const ORCHESTRATION_BOT_SUB_GAP = 92
+export const ORCHESTRATION_BOT_SUB_CLEARANCE = 56
+export const ORCHESTRATION_GROUP_GAP = 16
 export const ORCHESTRATION_NODE_WIDTH = 64
 export const ORCHESTRATION_BOT_NODE_WIDTH = 196
 export const ORCHESTRATION_NODE_HEIGHT = 64
@@ -114,6 +120,68 @@ function buildGraphChildrenMap(graph: OrchestrationGraph): {
   return { nodeById, childrenByParent }
 }
 
+function computeDescendantCounts(
+  graph: OrchestrationGraph,
+  childrenByParent: ReadonlyMap<string, readonly OrchestrationGraphNode[]>
+): Map<string, number> {
+  const descendantCounts = new Map<string, number>()
+  const visitState = new Map<string, 'on-stack' | 'finalized'>()
+  const stackIds: string[] = []
+  const stackExpanded: boolean[] = []
+
+  for (const root of graph.nodes) {
+    if (visitState.has(root.id)) {
+      continue
+    }
+    stackIds.push(root.id)
+    stackExpanded.push(false)
+
+    while (stackIds.length > 0) {
+      const nodeId = stackIds.pop()
+      const expanded = stackExpanded.pop()
+      if (nodeId === undefined) {
+        continue
+      }
+      if (!expanded) {
+        if (visitState.has(nodeId)) {
+          continue
+        }
+        visitState.set(nodeId, 'on-stack')
+        stackIds.push(nodeId)
+        stackExpanded.push(true)
+        const children = childrenByParent.get(nodeId)
+        if (children) {
+          for (let i = children.length - 1; i >= 0; i -= 1) {
+            const child = children[i]
+            if (child && !visitState.has(child.id)) {
+              stackIds.push(child.id)
+              stackExpanded.push(false)
+            }
+          }
+        }
+        continue
+      }
+
+      let total = 0
+      for (const child of childrenByParent.get(nodeId) ?? []) {
+        if (visitState.get(child.id) === 'finalized') {
+          total += 1 + (descendantCounts.get(child.id) ?? 0)
+        }
+      }
+      descendantCounts.set(nodeId, total)
+      visitState.set(nodeId, 'finalized')
+    }
+  }
+
+  return descendantCounts
+}
+
+type PlaceFrame = {
+  node: OrchestrationGraphNode
+  entered: boolean
+  visibleChildren: OrchestrationGraphNode[]
+}
+
 export function layoutOrchestrationGraph(
   graph: OrchestrationGraph,
   options: OrchestrationLayoutOptions = {}
@@ -124,60 +192,15 @@ export function layoutOrchestrationGraph(
   const visibleNodes: OrchestrationGraphNode[] = []
   const visibleIds = new Set<string>()
   const childCounts = new Map<string, number>()
-  const descendantCounts = new Map<string, number>()
 
   for (const node of graph.nodes) {
     childCounts.set(node.id, childrenByParent.get(node.id)?.length ?? 0)
   }
 
-  function countDescendants(nodeId: string, active: Set<string>): number {
-    const cached = descendantCounts.get(nodeId)
-    if (cached !== undefined) {
-      return cached
-    }
-    if (active.has(nodeId)) {
-      return 0
-    }
-    active.add(nodeId)
-    let total = 0
-    for (const child of childrenByParent.get(nodeId) ?? []) {
-      total += 1 + countDescendants(child.id, active)
-    }
-    active.delete(nodeId)
-    descendantCounts.set(nodeId, total)
-    return total
-  }
-
-  const activeCountPath = new Set<string>()
-  for (const node of graph.nodes) {
-    countDescendants(node.id, activeCountPath)
-  }
-
+  const descendantCounts = computeDescendantCounts(graph, childrenByParent)
   let cursor = 0
 
-  function place(node: OrchestrationGraphNode): number {
-    if (visibleIds.has(node.id)) {
-      return positions.get(node.id)?.y ?? cursor
-    }
-    visibleIds.add(node.id)
-    visibleNodes.push(node)
-
-    const x = columnXForDepth(node.depth)
-    const width = nodeWidthForKind(node.kind)
-    const allChildren = childrenByParent.get(node.id) ?? []
-    const visibleChildren = collapsedIds.has(node.id)
-      ? []
-      : allChildren.filter((child) => !visibleIds.has(child.id))
-
-    let y: number
-    if (visibleChildren.length === 0) {
-      y = cursor
-      cursor += ORCHESTRATION_ROW_HEIGHT
-    } else {
-      const childYs = visibleChildren.map((child) => place(child))
-      y = (childYs[0] + (childYs.at(-1) ?? childYs[0])) / 2
-    }
-
+  function finalizeNodePlacement(node: OrchestrationGraphNode, y: number): void {
     if (node.kind === 'bot') {
       const subCount = options.botSubCounts?.get(node.id) ?? 2
       if (subCount > 0) {
@@ -191,27 +214,84 @@ export function layoutOrchestrationGraph(
         }
       }
     }
-
     if (node.depth === 1) {
       cursor += ORCHESTRATION_GROUP_GAP
     }
-
     positions.set(node.id, {
-      x,
+      x: columnXForDepth(node.depth),
       y,
-      width,
+      width: nodeWidthForKind(node.kind),
       height: ORCHESTRATION_NODE_HEIGHT
     })
-    return y
+  }
+
+  function placeSubtree(startNode: OrchestrationGraphNode): void {
+    const stack: PlaceFrame[] = [{ node: startNode, entered: false, visibleChildren: [] }]
+
+    while (stack.length > 0) {
+      const frame = stack.pop()
+      if (!frame) {
+        continue
+      }
+      const { node } = frame
+      if (!frame.entered) {
+        if (visibleIds.has(node.id)) {
+          continue
+        }
+        visibleIds.add(node.id)
+        visibleNodes.push(node)
+
+        const allChildren = childrenByParent.get(node.id) ?? []
+        const visibleChildren = collapsedIds.has(node.id)
+          ? []
+          : allChildren.filter((child) => !visibleIds.has(child.id))
+
+        if (visibleChildren.length === 0) {
+          const y = cursor
+          cursor += ORCHESTRATION_ROW_HEIGHT
+          finalizeNodePlacement(node, y)
+          continue
+        }
+
+        stack.push({ node, entered: true, visibleChildren })
+        for (let i = visibleChildren.length - 1; i >= 0; i -= 1) {
+          const child = visibleChildren[i]
+          if (child) {
+            stack.push({ node: child, entered: false, visibleChildren: [] })
+          }
+        }
+        continue
+      }
+
+      let firstChildY: number | undefined
+      let lastChildY: number | undefined
+      for (const child of frame.visibleChildren) {
+        const childPos = positions.get(child.id)
+        if (childPos !== undefined) {
+          if (firstChildY === undefined) {
+            firstChildY = childPos.y
+          }
+          lastChildY = childPos.y
+        }
+      }
+      let y: number
+      if (firstChildY === undefined || lastChildY === undefined) {
+        y = cursor
+        cursor += ORCHESTRATION_ROW_HEIGHT
+      } else {
+        y = (firstChildY + lastChildY) / 2
+      }
+      finalizeNodePlacement(node, y)
+    }
   }
 
   const root = nodeById.get(OWNER_NODE_ID) ?? graph.nodes[0]
   if (root) {
-    place(root)
+    placeSubtree(root)
   }
   for (const node of graph.nodes) {
     if (!visibleIds.has(node.id) && (node.parentId === null || !nodeById.has(node.parentId))) {
-      place(node)
+      placeSubtree(node)
     }
   }
 
@@ -220,28 +300,4 @@ export function layoutOrchestrationGraph(
   )
 
   return { positions, visibleNodes, visibleEdges, childCounts, descendantCounts }
-}
-
-export function getDefaultCollapsedNodeIds(graph: OrchestrationGraph): Set<string> {
-  const { childrenByParent } = buildGraphChildrenMap(graph)
-  const collapsed = new Set<string>()
-  for (const node of graph.nodes) {
-    if (node.depth === 0) {
-      continue
-    }
-    const hasChildren = (childrenByParent.get(node.id)?.length ?? 0) > 0
-    if (!hasChildren) {
-      continue
-    }
-    if (
-      (node.kind === 'chat' || node.kind === 'group') &&
-      node.status === 'completed' &&
-      node.aggregates.running === 0 &&
-      node.aggregates.attention === 0 &&
-      !node.aggregates.gate
-    ) {
-      collapsed.add(node.id)
-    }
-  }
-  return collapsed
 }
