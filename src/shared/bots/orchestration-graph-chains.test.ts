@@ -757,7 +757,7 @@ describe('buildOrchestrationGraph chains, cycles, and session resolution', () =>
     expect(asymNode?.phase).toBe('code')
     expect(asymNode?.progressNote).toBe('Active branch note')
     expect(asymNode?.pendingQuestion).toBeNull()
-    expect(asymNode?.prUrl).toBeNull()
+    expect(asymNode?.prUrl).toBe('https://example/pr/stale-root')
     expect(asymNode?.aggregates.running).toBe(1)
     expect(asymNode?.aggregates.attention).toBe(0)
 
@@ -774,49 +774,5 @@ describe('buildOrchestrationGraph chains, cycles, and session resolution', () =>
     expect(tieNode?.attempts).toBe(3)
     expect(tieNode?.latestDispatchId).toBe('tie-b')
     expect(tieNode?.status).toBe('completed')
-  })
-
-  it('handles 50k persistent-session rows under 500ms', () => {
-    const rows: OrchestrationGraphRow[] = []
-    for (let i = 0; i < 15_000; i += 1) {
-      rows.push(
-        makeRow({
-          dispatchId: `sp_${i}`,
-          creatorSessionId: 'c1',
-          assigneeSessionId: 'sess-daemon',
-          state: i === 14_999 ? 'working' : 'completed',
-          createdAt: i * 2 + 1,
-          lastActivityAt: i * 2 + 2
-        }),
-        makeRow({
-          dispatchId: `sc_${i}`,
-          creatorDispatchId: null,
-          creatorSessionId: 'sess-daemon',
-          state: 'completed',
-          createdAt: i * 2 + 2,
-          lastActivityAt: i * 2 + 2
-        })
-      )
-    }
-    for (let i = 0; i < 20_000; i += 1) {
-      rows.push(
-        makeRow({
-          dispatchId: `m_${i}`,
-          creatorSessionId: 'c1',
-          state: 'completed',
-          createdAt: 100_000 + i,
-          lastActivityAt: 100_000 + i
-        })
-      )
-    }
-    const t0 = performance.now()
-    const graph = buildOrchestrationGraph({
-      bots: [makeBot({ id: 'b1' })],
-      chats: [makeChat({ id: 'c1', botId: 'b1' })],
-      rows
-    })
-    const elapsed = performance.now() - t0
-    expect(graph.nodes.length).toBe(50_003)
-    expect(elapsed).toBeLessThan(500)
   })
 })

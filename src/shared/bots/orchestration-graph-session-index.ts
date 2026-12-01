@@ -162,7 +162,8 @@ function findRightmostLiveCandidate(
   upper: number,
   selfNodeId: string,
   childCreatedAt: number,
-  dispatchParents: ReadonlyMap<string, string>
+  dispatchParents: ReadonlyMap<string, string>,
+  mayHaveDescendants: boolean
 ): SessionDispatchCandidate | null {
   let limit = upper
   while (limit >= 0) {
@@ -175,7 +176,7 @@ function findRightmostLiveCandidate(
       limit = search.prevDiffNode[idx]
       continue
     }
-    if (isDescendant(candidate.nodeId, selfNodeId, dispatchParents)) {
+    if (mayHaveDescendants && isDescendant(candidate.nodeId, selfNodeId, dispatchParents)) {
       limit = idx - 1
       continue
     }
@@ -188,7 +189,8 @@ function findRightmostCandidate(
   search: SessionSearchIndex,
   upper: number,
   selfNodeId: string,
-  dispatchParents: ReadonlyMap<string, string>
+  dispatchParents: ReadonlyMap<string, string>,
+  mayHaveDescendants: boolean
 ): SessionDispatchCandidate | null {
   let cursor = upper
   while (cursor >= 0) {
@@ -197,7 +199,7 @@ function findRightmostCandidate(
       cursor = search.prevDiffNode[cursor]
       continue
     }
-    if (isDescendant(candidate.nodeId, selfNodeId, dispatchParents)) {
+    if (mayHaveDescendants && isDescendant(candidate.nodeId, selfNodeId, dispatchParents)) {
       cursor -= 1
       continue
     }
@@ -206,11 +208,27 @@ function findRightmostCandidate(
   return null
 }
 
+export function hasNonSelfSessionCandidate(
+  search: SessionSearchIndex | undefined,
+  selfNodeId: string,
+  childCreatedAt: number
+): boolean {
+  if (!search) {
+    return false
+  }
+  const upper = upperBoundByCreatedAt(search.candidates, childCreatedAt)
+  if (upper < 0) {
+    return false
+  }
+  return search.candidates[upper].nodeId !== selfNodeId || search.prevDiffNode[upper] >= 0
+}
+
 export function pickSessionParent(
   search: SessionSearchIndex | undefined,
   selfNodeId: string,
   childCreatedAt: number,
-  dispatchParents: ReadonlyMap<string, string>
+  dispatchParents: ReadonlyMap<string, string>,
+  dispatchParentTargets: ReadonlySet<string>
 ): SessionDispatchCandidate | null {
   if (!search) {
     return null
@@ -219,8 +237,15 @@ export function pickSessionParent(
   if (upper < 0) {
     return null
   }
+  const mayHaveDescendants = dispatchParentTargets.has(selfNodeId)
   return (
-    findRightmostLiveCandidate(search, upper, selfNodeId, childCreatedAt, dispatchParents) ??
-    findRightmostCandidate(search, upper, selfNodeId, dispatchParents)
+    findRightmostLiveCandidate(
+      search,
+      upper,
+      selfNodeId,
+      childCreatedAt,
+      dispatchParents,
+      mayHaveDescendants
+    ) ?? findRightmostCandidate(search, upper, selfNodeId, dispatchParents, mayHaveDescendants)
   )
 }

@@ -1,4 +1,9 @@
-import { createdAtOf, finiteTimestamp, rowStateRank } from './orchestration-graph-status'
+import {
+  createdAtOf,
+  finiteTimestamp,
+  rowStateRank,
+  tipLivenessRank
+} from './orchestration-graph-status'
 import {
   dispatchNodeId,
   type OrchestrationGraphRow,
@@ -120,6 +125,10 @@ function isNewerTip(candidate: OrchestrationGraphRow, current: OrchestrationGrap
   if (createdDiff !== 0) {
     return createdDiff > 0
   }
+  const livenessDiff = tipLivenessRank(candidate.state) - tipLivenessRank(current.state)
+  if (livenessDiff !== 0) {
+    return livenessDiff > 0
+  }
   const activityDiff =
     finiteTimestamp(candidate.lastActivityAt) - finiteTimestamp(current.lastActivityAt)
   if (activityDiff !== 0) {
@@ -153,20 +162,18 @@ function selectChainTip(members: readonly OrchestrationGraphRow[]): Orchestratio
 
 function findInChainLineage<T>(
   tip: OrchestrationGraphRow,
-  memberById: ReadonlyMap<string, OrchestrationGraphRow>,
-  includeRetry: boolean,
+  rowsById: ReadonlyMap<string, OrchestrationGraphRow>,
+  maxSteps: number,
   pick: (row: OrchestrationGraphRow) => T | null
 ): T | null {
-  const seen = new Set<string>()
   let current: OrchestrationGraphRow | undefined = tip
-  while (current && !seen.has(current.dispatchId)) {
+  for (let step = 0; current && step < maxSteps; step += 1) {
     const value = pick(current)
     if (value !== null) {
       return value
     }
-    seen.add(current.dispatchId)
-    const predId = includeRetry ? (current.followUpOf ?? current.retryOf) : current.followUpOf
-    current = predId !== null ? memberById.get(predId) : undefined
+    const predId = current.followUpOf ?? current.retryOf
+    current = predId !== null ? rowsById.get(predId) : undefined
   }
   return null
 }
@@ -188,10 +195,6 @@ function buildChainSummary(
             compareText(a.dispatchId, b.dispatchId)
         )
   const latest = members.length === 1 ? members[0] : selectChainTip(members)
-  const memberById = new Map<string, OrchestrationGraphRow>()
-  for (const member of members) {
-    memberById.set(member.dispatchId, member)
-  }
   return {
     id: rootId,
     nodeId: dispatchNodeId(rootId),
@@ -201,13 +204,15 @@ function buildChainSummary(
     orderedFromRoot,
     phase: latest.phase,
     prUrl:
-      members.length === 1
-        ? latest.prUrl
-        : findInChainLineage(latest, memberById, false, (row) => row.prUrl),
+      latest.prUrl ??
+      (members.length === 1
+        ? null
+        : findInChainLineage(latest, rowsById, members.length, (row) => row.prUrl)),
     itemRef:
-      members.length === 1
-        ? latest.itemRef
-        : findInChainLineage(latest, memberById, true, (row) => row.itemRef),
+      latest.itemRef ??
+      (members.length === 1
+        ? null
+        : findInChainLineage(latest, rowsById, members.length, (row) => row.itemRef)),
     brokenCycle: false
   }
 }

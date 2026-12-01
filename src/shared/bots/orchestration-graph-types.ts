@@ -125,14 +125,63 @@ export type OrchestrationGraph = {
 export const OWNER_NODE_ID = 'owner'
 export const UNKNOWN_PARENT_NODE_ID = 'group:unknown-parent'
 
+function encodeLoneSurrogate(codeUnit: number): string {
+  const b2 = (0x80 | ((codeUnit >> 6) & 0x3f)).toString(16).toUpperCase()
+  const b3 = (0x80 | (codeUnit & 0x3f)).toString(16).toUpperCase()
+  return `%ED%${b2}%${b3}`
+}
+
+function encodeWithLoneSurrogates(value: string): string {
+  let out = ''
+  let segmentStart = 0
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1
+        continue
+      }
+    } else if (code < 0xdc00 || code > 0xdfff) {
+      continue
+    }
+    if (i > segmentStart) {
+      out += encodeURIComponent(value.slice(segmentStart, i))
+    }
+    out += encodeLoneSurrogate(code)
+    segmentStart = i + 1
+  }
+  if (segmentStart < value.length) {
+    out += encodeURIComponent(value.slice(segmentStart))
+  }
+  return out
+}
+
+const URI_UNESCAPED_PATTERN = /^[A-Za-z0-9\-_.!~*'()]*$/
+
+export function encodeGraphIdPart(value: string): string {
+  if (URI_UNESCAPED_PATTERN.test(value)) {
+    return value
+  }
+  try {
+    return encodeURIComponent(value)
+  } catch {
+    return encodeWithLoneSurrogates(value)
+  }
+}
+
 export function botNodeId(botId: string): string {
-  return `bot:${encodeURIComponent(botId)}`
+  return `bot:${encodeGraphIdPart(botId)}`
 }
 
 export function chatNodeId(chatId: string): string {
-  return `chat:${encodeURIComponent(chatId)}`
+  return `chat:${encodeGraphIdPart(chatId)}`
+}
+
+export function emptyChatNodeId(botId: string): string {
+  return `chat:#empty:${encodeGraphIdPart(botId)}`
 }
 
 export function dispatchNodeId(dispatchId: string): string {
-  return `dispatch:${encodeURIComponent(dispatchId)}`
+  return `dispatch:${encodeGraphIdPart(dispatchId)}`
 }

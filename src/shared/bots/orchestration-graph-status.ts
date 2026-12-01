@@ -17,6 +17,17 @@ const ROW_STATE_RANK: Record<OrchestrationGraphRowState, number> = {
   unverifiable: 0
 }
 
+const TIP_LIVENESS_RANK: Record<OrchestrationGraphRowState, number> = {
+  working: 2,
+  pending: 2,
+  dispatched: 2,
+  asking: 1,
+  failed: 0,
+  completed: 0,
+  stopped: 0,
+  unverifiable: 0
+}
+
 function hasPendingQuestion(value: string | boolean | null): boolean {
   if (typeof value === 'string') {
     return value.length > 0
@@ -30,6 +41,10 @@ export function isLiveRowState(state: OrchestrationGraphRowState): boolean {
 
 export function rowStateRank(state: OrchestrationGraphRowState): number {
   return ROW_STATE_RANK[state] ?? 0
+}
+
+export function tipLivenessRank(state: OrchestrationGraphRowState): number {
+  return TIP_LIVENESS_RANK[state] ?? 0
 }
 
 export function finiteTimestamp(value: number | undefined): number {

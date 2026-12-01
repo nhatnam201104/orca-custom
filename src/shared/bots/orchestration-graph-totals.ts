@@ -42,9 +42,14 @@ export function buildChildrenIndex(
   return childrenByParent
 }
 
-function isNewerReview(candidate: DraftNode, current: DraftNode | undefined): boolean {
-  if (!current) {
-    return true
+function isNewerReview(
+  candidate: DraftNode,
+  candTargetsTip: boolean,
+  current: DraftNode,
+  currTargetsTip: boolean
+): boolean {
+  if (candTargetsTip !== currTargetsTip) {
+    return candTargetsTip
   }
   const candCreated = candidate.createdAt ?? 0
   const currCreated = current.createdAt ?? 0
@@ -73,7 +78,20 @@ function findActiveFailReviewIds(allNodes: ReadonlyMap<string, DraftNode>): Set<
       }
       continue
     }
-    if (isNewerReview(node, latestByTarget.get(node.parentId))) {
+    const current = latestByTarget.get(node.parentId)
+    if (current === undefined) {
+      latestByTarget.set(node.parentId, node)
+      continue
+    }
+    const tipId = allNodes.get(node.parentId)?.latestDispatchId ?? null
+    if (
+      isNewerReview(
+        node,
+        tipId !== null && node.reviewTargetDispatchId === tipId,
+        current,
+        tipId !== null && current.reviewTargetDispatchId === tipId
+      )
+    ) {
       latestByTarget.set(node.parentId, node)
     }
   }

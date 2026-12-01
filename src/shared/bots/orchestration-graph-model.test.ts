@@ -121,7 +121,7 @@ describe('buildOrchestrationGraph', () => {
     expect(graph.nodes.filter((node) => node.kind === 'chat').length).toBe(3)
   })
 
-  it('keeps node ids injective across a property-style corpus of colons, percents, empty strings, synthetic markers, and unicode', () => {
+  it('keeps node ids injective across a property-style corpus of colons, percents, empty strings, synthetic markers, unicode, and lone surrogates', () => {
     const tokens = [
       '',
       ':',
@@ -130,6 +130,7 @@ describe('buildOrchestrationGraph', () => {
       '%3A',
       '%23',
       '%25',
+      '%ED%A0%80',
       '#dup:1',
       '#empty:b1',
       'empty:b1',
@@ -140,7 +141,13 @@ describe('buildOrchestrationGraph', () => {
       'cà phê',
       '☕',
       '🚀',
-      '日本語'
+      '日本語',
+      '\uD800',
+      '\uDC00',
+      '\uDFFF',
+      '\uFFFD',
+      '\uD83D',
+      '\uDE80'
     ]
     const rawIdSet = new Set<string>(tokens)
     for (const left of tokens) {
@@ -158,6 +165,7 @@ describe('buildOrchestrationGraph', () => {
       }
     }
     expect(allEncoded.size).toBe(rawIds.length * 3 + 2)
+    expect(dispatchNodeId('\uD800')).not.toBe(dispatchNodeId('\uFFFD'))
 
     const graph = buildOrchestrationGraph({
       bots: [
@@ -167,11 +175,14 @@ describe('buildOrchestrationGraph', () => {
         makeBot({ id: 'team:1', name: 'Team Colon One' }),
         makeBot({ id: 'team#dup:1', name: 'Team Hash Dup' }),
         makeBot({ id: 'team%3A1', name: 'Team Percent' }),
-        makeBot({ id: '日本語:1%25', name: 'Unicode Colon Bot' })
+        makeBot({ id: '日本語:1%25', name: 'Unicode Colon Bot' }),
+        makeBot({ id: '\uD800', name: 'Lone Surrogate Bot' }),
+        makeBot({ id: '\uFFFD', name: 'Replacement Char Bot' })
       ],
       chats: [
         makeChat({ id: '', botId: 'b1', title: 'Unstarted Home A' }),
         makeChat({ id: '', botId: 'b1', title: 'Unstarted Home B' }),
+        makeChat({ id: '', botId: '\uD800', title: 'Lone Surrogate Empty Chat' }),
         makeChat({ id: 'empty:b1', botId: 'b1', title: 'Real Colon Chat' }),
         makeChat({ id: '#empty:b1', botId: 'b1', title: 'Hash Empty Chat' }),
         makeChat({ id: '%23empty%3Ab1', botId: 'b1', title: 'Encoded Empty Chat' }),
@@ -184,7 +195,10 @@ describe('buildOrchestrationGraph', () => {
         makeRow({ dispatchId: 'w-colon', creatorSessionId: 'empty:b1', state: 'working' }),
         makeRow({ dispatchId: 'w:hash#dup:1', creatorSessionId: '#empty:b1', state: 'completed' }),
         makeRow({ dispatchId: 'w-uni', creatorSessionId: 'cà phê ☕', state: 'completed' }),
-        makeRow({ dispatchId: 'w-emoji%', creatorSessionId: '🚀:100%', state: 'working' })
+        makeRow({ dispatchId: 'w-emoji%', creatorSessionId: '🚀:100%', state: 'working' }),
+        makeRow({ dispatchId: '\uD800', creatorSessionId: 'empty:b1', state: 'working' }),
+        makeRow({ dispatchId: '\uFFFD', creatorSessionId: 'empty:b1', state: 'completed' }),
+        makeRow({ dispatchId: 'ctx_\uDC00x', creatorSessionId: 'empty:b1', state: 'completed' })
       ]
     })
 
@@ -197,12 +211,17 @@ describe('buildOrchestrationGraph', () => {
     expect(byId.get(dispatchNodeId('w:hash#dup:1'))?.parentId).toBe(chatNodeId('#empty:b1'))
     expect(byId.get(botNodeId('team:1'))?.label).toBe('Team Colon One')
     expect(byId.get(botNodeId('team#dup:1'))?.label).toBe('Team Hash Dup')
+    expect(byId.get(botNodeId('\uD800'))?.label).toBe('Lone Surrogate Bot')
+    expect(byId.get(botNodeId('\uFFFD'))?.label).toBe('Replacement Char Bot')
     expect(byId.get(chatNodeId('c-colon'))?.parentId).toBe(botNodeId('team:1'))
     expect(byId.get(chatNodeId('c-hash'))?.parentId).toBe(botNodeId('team#dup:1'))
     expect(byId.get(chatNodeId('cà phê ☕'))?.parentId).toBe(botNodeId('team%3A1'))
     expect(byId.get(dispatchNodeId('w-uni'))?.parentId).toBe(chatNodeId('cà phê ☕'))
     expect(byId.get(chatNodeId('🚀:100%'))?.parentId).toBe(botNodeId('日本語:1%25'))
     expect(byId.get(dispatchNodeId('w-emoji%'))?.parentId).toBe(chatNodeId('🚀:100%'))
+    expect(byId.get(dispatchNodeId('\uD800'))?.parentId).toBe(chatNodeId('empty:b1'))
+    expect(byId.get(dispatchNodeId('\uFFFD'))?.parentId).toBe(chatNodeId('empty:b1'))
+    expect(byId.get(dispatchNodeId('ctx_\uDC00x'))?.parentId).toBe(chatNodeId('empty:b1'))
   })
 
   it('attaches reviewer rows, clears earlier fail with later pass on same author chain, and limits attention to asking/failed/latest-completed-fail', () => {
@@ -520,5 +539,197 @@ describe('buildOrchestrationGraph', () => {
     expect(byId.get(chatNodeId('chat-1'))?.status).toBe('failed')
     expect(byId.get(botNodeId('bot-1'))?.status).toBe('failed')
     expect(byId.get(OWNER_NODE_ID)?.status).toBe('failed')
+  })
+
+  it('ignores fail reviews on superseded attempts once the chain tip has a pass review, while preserving tip fail verdicts and unpassed chains', () => {
+    const bot = makeBot()
+    const chats = [
+      makeChat({ id: 'c-late-superseded-fail', title: 'Late Superseded Fail' }),
+      makeChat({ id: 'c-tip-fail-late-superseded-pass', title: 'Tip Fail Late Superseded Pass' }),
+      makeChat({ id: 'c-tip-re-fail', title: 'Tip Re-Fail' }),
+      makeChat({ id: 'c-no-tip-pass-yet', title: 'No Tip Pass Yet' })
+    ]
+    const rows: OrchestrationGraphRow[] = [
+      makeRow({
+        dispatchId: 'r0',
+        creatorSessionId: 'c-late-superseded-fail',
+        state: 'failed',
+        createdAt: 100,
+        lastActivityAt: 150
+      }),
+      makeRow({
+        dispatchId: 'rA',
+        retryOf: 'r0',
+        creatorSessionId: 'c-late-superseded-fail',
+        state: 'failed',
+        createdAt: 200,
+        lastActivityAt: 250
+      }),
+      makeRow({
+        dispatchId: 'rB',
+        retryOf: 'r0',
+        creatorSessionId: 'c-late-superseded-fail',
+        state: 'working',
+        createdAt: 500,
+        lastActivityAt: 600
+      }),
+      makeRow({
+        dispatchId: 'rv-rB-pass',
+        reviewOfDispatchId: 'rB',
+        reviewVerdict: 'pass',
+        creatorSessionId: 'c-late-superseded-fail',
+        state: 'completed',
+        phase: 'review',
+        createdAt: 700,
+        lastActivityAt: 720
+      }),
+      makeRow({
+        dispatchId: 'rv-rA-late-fail',
+        reviewOfDispatchId: 'rA',
+        reviewVerdict: 'fail',
+        creatorSessionId: 'c-late-superseded-fail',
+        state: 'completed',
+        phase: 'review',
+        createdAt: 800,
+        lastActivityAt: 820
+      }),
+      makeRow({
+        dispatchId: 't0',
+        creatorSessionId: 'c-tip-fail-late-superseded-pass',
+        state: 'failed',
+        createdAt: 100,
+        lastActivityAt: 150
+      }),
+      makeRow({
+        dispatchId: 'tA',
+        retryOf: 't0',
+        creatorSessionId: 'c-tip-fail-late-superseded-pass',
+        state: 'failed',
+        createdAt: 200,
+        lastActivityAt: 250
+      }),
+      makeRow({
+        dispatchId: 'tB',
+        retryOf: 't0',
+        creatorSessionId: 'c-tip-fail-late-superseded-pass',
+        state: 'working',
+        createdAt: 500,
+        lastActivityAt: 600
+      }),
+      makeRow({
+        dispatchId: 'rv-tB-fail',
+        reviewOfDispatchId: 'tB',
+        reviewVerdict: 'fail',
+        creatorSessionId: 'c-tip-fail-late-superseded-pass',
+        state: 'completed',
+        phase: 'review',
+        createdAt: 700,
+        lastActivityAt: 720
+      }),
+      makeRow({
+        dispatchId: 'rv-tA-late-pass',
+        reviewOfDispatchId: 'tA',
+        reviewVerdict: 'pass',
+        creatorSessionId: 'c-tip-fail-late-superseded-pass',
+        state: 'completed',
+        phase: 'review',
+        createdAt: 800,
+        lastActivityAt: 820
+      }),
+      makeRow({
+        dispatchId: 'u0',
+        creatorSessionId: 'c-tip-re-fail',
+        state: 'failed',
+        createdAt: 100,
+        lastActivityAt: 150
+      }),
+      makeRow({
+        dispatchId: 'uB',
+        retryOf: 'u0',
+        creatorSessionId: 'c-tip-re-fail',
+        state: 'completed',
+        createdAt: 500,
+        lastActivityAt: 600
+      }),
+      makeRow({
+        dispatchId: 'rv-uB-pass',
+        reviewOfDispatchId: 'uB',
+        reviewVerdict: 'pass',
+        creatorSessionId: 'c-tip-re-fail',
+        state: 'completed',
+        phase: 'review',
+        createdAt: 700,
+        lastActivityAt: 720
+      }),
+      makeRow({
+        dispatchId: 'rv-uB-fail',
+        reviewOfDispatchId: 'uB',
+        reviewVerdict: 'fail',
+        creatorSessionId: 'c-tip-re-fail',
+        state: 'completed',
+        phase: 'review',
+        createdAt: 800,
+        lastActivityAt: 820
+      }),
+      makeRow({
+        dispatchId: 'v0',
+        creatorSessionId: 'c-no-tip-pass-yet',
+        state: 'failed',
+        createdAt: 100,
+        lastActivityAt: 150
+      }),
+      makeRow({
+        dispatchId: 'vA',
+        retryOf: 'v0',
+        creatorSessionId: 'c-no-tip-pass-yet',
+        state: 'failed',
+        createdAt: 200,
+        lastActivityAt: 250
+      }),
+      makeRow({
+        dispatchId: 'vB',
+        retryOf: 'v0',
+        creatorSessionId: 'c-no-tip-pass-yet',
+        state: 'working',
+        createdAt: 500,
+        lastActivityAt: 600
+      }),
+      makeRow({
+        dispatchId: 'rv-vA-fail',
+        reviewOfDispatchId: 'vA',
+        reviewVerdict: 'fail',
+        creatorSessionId: 'c-no-tip-pass-yet',
+        state: 'completed',
+        phase: 'review',
+        createdAt: 300,
+        lastActivityAt: 320
+      }),
+      makeRow({
+        dispatchId: 'rv-vB-working',
+        reviewOfDispatchId: 'vB',
+        reviewVerdict: null,
+        creatorSessionId: 'c-no-tip-pass-yet',
+        state: 'working',
+        phase: 'review',
+        createdAt: 650,
+        lastActivityAt: 660
+      })
+    ]
+
+    const graph = buildOrchestrationGraph({ bots: [bot], chats, rows })
+    const byId = new Map(graph.nodes.map((node) => [node.id, node]))
+
+    expect(byId.get(dispatchNodeId('rv-rA-late-fail'))?.aggregates.attention).toBe(0)
+    expect(byId.get(dispatchNodeId('r0'))?.aggregates.attention).toBe(0)
+    expect(byId.get(chatNodeId('c-late-superseded-fail'))?.aggregates.attention).toBe(0)
+
+    expect(byId.get(dispatchNodeId('rv-tB-fail'))?.aggregates.attention).toBe(1)
+    expect(byId.get(dispatchNodeId('t0'))?.aggregates.attention).toBe(1)
+
+    expect(byId.get(dispatchNodeId('rv-uB-fail'))?.aggregates.attention).toBe(1)
+    expect(byId.get(dispatchNodeId('u0'))?.aggregates.attention).toBe(1)
+
+    expect(byId.get(dispatchNodeId('rv-vA-fail'))?.aggregates.attention).toBe(1)
+    expect(byId.get(dispatchNodeId('v0'))?.aggregates.attention).toBe(1)
   })
 })
