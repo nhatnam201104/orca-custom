@@ -11,7 +11,7 @@ describe('orchestration worker-start --phase and --reviews', () => {
     vi.restoreAllMocks()
   })
 
-  function clientAnswering(capabilities: string[], started: Record<string, unknown>[]) {
+  function clientAnswering(capabilities: string[], started: unknown[]) {
     const client = new RuntimeClient('/tmp/orca-unused', 1_000, null, null)
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(client, 'call').mockImplementation(async (method: string, params: unknown) => {
@@ -19,7 +19,7 @@ describe('orchestration worker-start --phase and --reviews', () => {
         return { id: 'req_status', ok: true, result: { capabilities }, _meta: { runtimeId: 'rt' } }
       }
       if (method === 'orchestration.workerStart') {
-        started.push(params as Record<string, unknown>)
+        started.push(params)
         return { id: 'req_start', ok: true, result: READY_RECEIPT, _meta: { runtimeId: 'rt' } }
       }
       throw new Error(`unexpected ${method}`)
@@ -45,7 +45,7 @@ describe('orchestration worker-start --phase and --reviews', () => {
   it.each(ORCHESTRATION_WORKER_PHASES)(
     'accepts --phase %s and passes it with --reviews',
     async (phase) => {
-      const started: Record<string, unknown>[] = []
+      const started: unknown[] = []
       const client = clientAnswering([ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY], started)
 
       await startWorker(client, phase, [['reviews', 'ctx_reviewed']])
@@ -56,7 +56,7 @@ describe('orchestration worker-start --phase and --reviews', () => {
   )
 
   it('rejects a phase outside the allowed list, naming every allowed one, before any start', async () => {
-    const started: Record<string, unknown>[] = []
+    const started: unknown[] = []
     const client = clientAnswering([ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY], started)
 
     await expect(startWorker(client, 'testing')).rejects.toMatchObject({
@@ -67,7 +67,7 @@ describe('orchestration worker-start --phase and --reviews', () => {
   })
 
   it('refuses --phase on a runtime that predates it instead of starting an unmarked worker', async () => {
-    const started: Record<string, unknown>[] = []
+    const started: unknown[] = []
     const client = clientAnswering([], started)
 
     await expect(startWorker(client, 'review')).rejects.toMatchObject({

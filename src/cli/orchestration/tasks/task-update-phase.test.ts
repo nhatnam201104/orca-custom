@@ -9,7 +9,7 @@ describe('orchestration task-update --phase', () => {
     vi.restoreAllMocks()
   })
 
-  function clientAnswering(capabilities: string[], updates: Record<string, unknown>[]) {
+  function clientAnswering(capabilities: string[], updates: unknown[]) {
     const client = new RuntimeClient('/tmp/orca-unused', 1_000, null, null)
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(client, 'call').mockImplementation(async (method: string, params: unknown) => {
@@ -17,7 +17,7 @@ describe('orchestration task-update --phase', () => {
         return { id: 'req_status', ok: true, result: { capabilities }, _meta: { runtimeId: 'rt' } }
       }
       if (method === 'orchestration.taskUpdate') {
-        updates.push(params as Record<string, unknown>)
+        updates.push(params)
         return {
           id: 'req_update',
           ok: true,
@@ -46,19 +46,19 @@ describe('orchestration task-update --phase', () => {
   it.each(ORCHESTRATION_WORKER_PHASES)(
     'accepts --phase %s as a passive worker update',
     async (phase) => {
-      const updates: Record<string, unknown>[] = []
+      const updates: unknown[] = []
       const client = clientAnswering([ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY], updates)
 
       await updateTask(client, [['phase', phase]])
 
       expect(updates).toHaveLength(1)
       expect(updates[0]).toMatchObject({ phase })
-      expect(updates[0].status).toBeUndefined()
+      expect(updates[0]).toHaveProperty('status', undefined)
     }
   )
 
   it('rejects a phase outside the allowed list, naming every allowed one', async () => {
-    const updates: Record<string, unknown>[] = []
+    const updates: unknown[] = []
     const client = clientAnswering([ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY], updates)
 
     await expect(updateTask(client, [['phase', 'testing']])).rejects.toMatchObject({
@@ -69,7 +69,7 @@ describe('orchestration task-update --phase', () => {
   })
 
   it('refuses --phase together with --status', async () => {
-    const updates: Record<string, unknown>[] = []
+    const updates: unknown[] = []
     const client = clientAnswering([ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY], updates)
 
     await expect(
