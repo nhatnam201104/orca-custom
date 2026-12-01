@@ -21,7 +21,8 @@ describe('orchestration.taskUpdate passive --note and self-dispatch invariants',
     state: ReturnType<typeof harness.setup>,
     handle = WORKER_HANDLE,
     paneKey = WORKER_PANE,
-    spec = 'Implement passive task notes'
+    spec = 'Implement passive task notes',
+    reviewOf?: string
   ) {
     if (!isOrcaSessionId(CREATOR_SESSION)) {
       throw new Error('Expected valid creator session UUID')
@@ -31,7 +32,8 @@ describe('orchestration.taskUpdate passive --note and self-dispatch invariants',
       creator: { kind: 'session', orcaSessionId: CREATOR_SESSION },
       maxDepth: 10,
       taskId: task.id,
-      startOptions: { agent: 'codex' }
+      startOptions: { agent: 'codex' },
+      ...(reviewOf ? { reviewOf } : {})
     })
     state.db.prepareStartingWorkerAuthority({
       dispatchId: dispatch.id,
@@ -205,6 +207,37 @@ describe('orchestration.taskUpdate passive --note and self-dispatch invariants',
     expect(db.getDispatchContextById(second.dispatch.id)?.progress_note).toBeNull()
   })
 
+  it('refuses --verdict from a worker that reviews nothing, before anything is written', async () => {
+    const state = harness.setup()
+    const { db, runtime, ctx } = state
+    vi.spyOn(runtime, 'getTerminalPaneKey').mockImplementation((handle) =>
+      handle === 'term_coord'
+        ? harness.coordinatorPaneKey
+        : handle === WORKER_HANDLE
+          ? WORKER_PANE
+          : null
+    )
+    vi.spyOn(runtime, 'notifyMessageArrived').mockImplementation(() => {})
+    const { dispatch } = startSupervisedWorker(state)
+
+    await expect(
+      harness.call(
+        'orchestration.taskUpdate',
+        { callerTerminalHandle: WORKER_HANDLE, verdict: 'pass', phase: 'review' },
+        ctx
+      )
+    ).rejects.toMatchObject({
+      code: 'invalid_argument',
+      message: expect.stringContaining('--verdict'),
+      data: { effectsApplied: false }
+    })
+    expect(db.getDispatchContextById(dispatch.id)).toMatchObject({
+      review_of_dispatch_id: null,
+      review_verdict: null,
+      phase: null
+    })
+  })
+
   it('moves an active worker between phases and records its review verdict, passively, keeping both once it settles', async () => {
     const state = harness.setup()
     const { db, runtime, ctx } = state
@@ -220,7 +253,19 @@ describe('orchestration.taskUpdate passive --note and self-dispatch invariants',
     db.workerStatusListener = (dispatchId, change) => {
       changes.push({ dispatchId, change })
     }
-    const { task, dispatch } = startSupervisedWorker(state)
+    const reviewed = startSupervisedWorker(
+      state,
+      OTHER_WORKER_HANDLE,
+      OTHER_WORKER_PANE,
+      'The reviewed work'
+    )
+    const { task, dispatch } = startSupervisedWorker(
+      state,
+      WORKER_HANDLE,
+      WORKER_PANE,
+      'The review',
+      reviewed.dispatch.id
+    )
     await harness.call(
       'orchestration.taskUpdate',
       { callerTerminalHandle: WORKER_HANDLE, note: 'reading the diff' },

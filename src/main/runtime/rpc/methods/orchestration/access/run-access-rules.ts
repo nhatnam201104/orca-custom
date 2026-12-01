@@ -161,6 +161,13 @@ export function taskUpdateAccess(
       { effectsApplied: false }
     )
   }
+  if (input.params.verdict !== undefined && !workingDispatch.review_of_dispatch_id) {
+    throw new OrchestrationError(
+      'invalid_argument',
+      `--verdict needs a worker started with --reviews; Dispatch ${workingDispatch.id} reviews none. No effects were applied.`,
+      { effectsApplied: false }
+    )
+  }
   if (!input.ctx.orchestrationCaller) {
     assertLifecycleCallerIsNotAnotherParty(input.ctx.runtime, {
       from,

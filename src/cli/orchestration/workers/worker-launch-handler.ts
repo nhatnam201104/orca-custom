@@ -31,6 +31,7 @@ import { readTextOrFileFlag } from '../../arguments/command-body-input'
 import { refuseAgentServerRoute } from '../identity/agent-server-route'
 import { readWorkerStartWakeNote } from './worker-start-wake-note'
 import { readWorkerPhaseFlag } from './worker-phase-flag'
+import { readWorkerReviewsFlag } from './worker-reviews-flag'
 
 export const ORCHESTRATION_WORKER_LAUNCH_HANDLER: Record<string, CommandHandler> = {
   'orchestration worker-start': async (ctx) => {
@@ -43,7 +44,7 @@ export const ORCHESTRATION_WORKER_LAUNCH_HANDLER: Record<string, CommandHandler>
     const model = getOptionalStringFlag(flags, 'model')
     const effort = getOptionalStringFlag(flags, 'effort')
     const phase = readWorkerPhaseFlag(flags)
-    const reviews = getOptionalStringFlag(flags, 'reviews')
+    const reviews = readWorkerReviewsFlag(flags)
     if (model || effort || phase || reviews) {
       const capabilities = (await client.call<RuntimeStatus>('status.get')).result.capabilities
       if (

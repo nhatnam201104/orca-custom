@@ -121,6 +121,23 @@ describe('orchestration task-update --phase and --verdict', () => {
   })
 
   it.each([
+    ['phase', `invalid phase '', expected one of: ${ORCHESTRATION_WORKER_PHASES.join(', ')}`],
+    [
+      'verdict',
+      `invalid verdict '', expected one of: ${ORCHESTRATION_WORKER_REVIEW_VERDICTS.join(', ')}`
+    ]
+  ] as const)('refuses an empty --%s by name, as worker-start does', async (flag, message) => {
+    const updates: unknown[] = []
+    const client = clientAnswering(updates, [])
+
+    await expect(updateTask(client, [[flag, '']])).rejects.toMatchObject({
+      code: 'invalid_argument',
+      message
+    })
+    expect(updates).toEqual([])
+  })
+
+  it.each([
     ['phase', '--phase'],
     ['verdict', '--verdict']
   ] as const)('refuses %s together with --status', async (flag, spelled) => {

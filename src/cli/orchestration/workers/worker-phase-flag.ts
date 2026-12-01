@@ -1,4 +1,4 @@
-import { getOptionalStringFlag } from '../../arguments/flags'
+import { getOptionalStringFlagAllowingEmpty } from '../../arguments/flags'
 import { RuntimeClientError } from '../../runtime/connection/types'
 import {
   invalidOrchestrationWorkerPhaseMessage,
@@ -9,7 +9,7 @@ import {
 export function readWorkerPhaseFlag(
   flags: Map<string, string | boolean>
 ): OrchestrationWorkerPhase | undefined {
-  const phase = getOptionalStringFlag(flags, 'phase')
+  const phase = getOptionalStringFlagAllowingEmpty(flags, 'phase')
   if (phase !== undefined && !isOrchestrationWorkerPhase(phase)) {
     throw new RuntimeClientError('invalid_argument', invalidOrchestrationWorkerPhaseMessage(phase))
   }

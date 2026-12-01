@@ -66,6 +66,28 @@ describe('orchestration worker-start --phase and --reviews', () => {
     expect(started).toEqual([])
   })
 
+  it('refuses an empty --phase by name, as task-update does, instead of starting an unmarked worker', async () => {
+    const started: unknown[] = []
+    const client = clientAnswering([ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY], started)
+
+    await expect(startWorker(client, '')).rejects.toMatchObject({
+      code: 'invalid_argument',
+      message: `invalid phase '', expected one of: ${ORCHESTRATION_WORKER_PHASES.join(', ')}`
+    })
+    expect(started).toEqual([])
+  })
+
+  it('refuses an empty --reviews instead of starting a reviewer with no target', async () => {
+    const started: unknown[] = []
+    const client = clientAnswering([ORCHESTRATION_WORKER_PHASE_RUNTIME_CAPABILITY], started)
+
+    await expect(startWorker(client, 'review', [['reviews', '']])).rejects.toMatchObject({
+      code: 'invalid_argument',
+      message: '--reviews requires a value; it was passed empty.'
+    })
+    expect(started).toEqual([])
+  })
+
   it('refuses --phase on a runtime that predates it instead of starting an unmarked worker', async () => {
     const started: unknown[] = []
     const client = clientAnswering([], started)

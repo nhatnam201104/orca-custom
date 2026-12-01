@@ -190,7 +190,7 @@ export const ORCHESTRATION_COMMAND_SPECS: CommandSpec[] = [
       'send = always wakes the recipient; task-update --note = passive, never wakes.',
       '--note (<= 500 chars, active workers only, omit --id) records passive progress on your active Dispatch without changing status; coordinators update --status with --id.',
       "--phase <phase> (active workers only, like --note, and it takes --note beside it) moves your worker's stage on the orchestration canvas: idea, spec, approve, code, review, rebase, pr. It never goes with --status.",
-      '--verdict <pass|fail> (active workers only, like --note) records what a reviewer decided about the Dispatch it reviews (worker-start --reviews). Any other value is refused. It never goes with --status.',
+      '--verdict <pass|fail> (active workers only, like --note) records what a reviewer decided about the Dispatch it reviews: it needs a worker started with worker-start --reviews, and is refused on any other. Any other value is refused. It never goes with --status.',
       'Valid --status values: pending, ready, dispatched, completed, failed, blocked.',
       'To cancel a Task, stop or abandon its worker, then set --status failed --result cancelled; a later worker-start --retry-of reopens it.'
     ]

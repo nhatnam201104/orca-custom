@@ -1,4 +1,4 @@
-import { getOptionalStringFlag } from '../../arguments/flags'
+import { getOptionalStringFlagAllowingEmpty } from '../../arguments/flags'
 import { RuntimeClientError } from '../../runtime/connection/types'
 import {
   invalidOrchestrationWorkerReviewVerdictMessage,
@@ -9,7 +9,7 @@ import {
 export function readWorkerVerdictFlag(
   flags: Map<string, string | boolean>
 ): OrchestrationWorkerReviewVerdict | undefined {
-  const verdict = getOptionalStringFlag(flags, 'verdict')
+  const verdict = getOptionalStringFlagAllowingEmpty(flags, 'verdict')
   if (verdict !== undefined && !isOrchestrationWorkerReviewVerdict(verdict)) {
     throw new RuntimeClientError(
       'invalid_argument',
