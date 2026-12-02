@@ -137,4 +137,46 @@ describe('BotOrchestrationTabBody', () => {
     expect(secondPane).not.toBeNull()
     expect(secondPane).not.toBe(firstPane)
   })
+
+  it('computes a fresh initial viewport when a ready empty bot receives its first chat without remounting on later updates', () => {
+    const view = render(
+      <BotOrchestrationTabBody bot={BOT} tree={tree({ state: 'ready', chats: [] })} now={NOW} />
+    )
+    const emptyPane = view.container.querySelector('[data-orchestration-pane]')
+    expect(emptyPane).not.toBeNull()
+
+    view.rerender(
+      <BotOrchestrationTabBody
+        bot={BOT}
+        tree={tree({ state: 'ready', chats: CHAT_TREE_FIXTURE_CHATS })}
+        now={NOW}
+      />
+    )
+    const graphPane = view.container.querySelector('[data-orchestration-pane]')
+    expect(graphPane).not.toBeNull()
+    expect(graphPane).not.toBe(emptyPane)
+
+    const layout = layoutOrchestrationGraph(CHAT_TREE_FIXTURE_GRAPH, {
+      collapsedIds: getDefaultCollapsedNodeIds(CHAT_TREE_FIXTURE_GRAPH),
+      botSubCounts: BOT_SUBS
+    })
+    const framed = computeInitialOrchestrationViewport({
+      layout,
+      botSubCounts: BOT_SUBS,
+      paneWidth: 1400,
+      paneHeight: 1400
+    })
+    expect(framed).not.toBeNull()
+    expect(flowTransform(view).x).toBeCloseTo(framed?.x ?? Number.NaN, 5)
+    expect(flowTransform(view).zoom).toBeCloseTo(framed?.zoom ?? Number.NaN, 5)
+
+    view.rerender(
+      <BotOrchestrationTabBody
+        bot={BOT}
+        tree={tree({ state: 'ready', chats: CHAT_TREE_FIXTURE_CHATS.slice(0, 2) })}
+        now={NOW}
+      />
+    )
+    expect(view.container.querySelector('[data-orchestration-pane]')).toBe(graphPane)
+  })
 })

@@ -37,9 +37,11 @@ export function BotOrchestrationTabBody({
     )
   }
 
+  const canvasKey = `${bot.id}:${tree.chats.length > 0 ? 'graph' : 'empty'}`
+
   return (
     <BotOrchestrationCanvas
-      key={bot.id}
+      key={canvasKey}
       bot={bot}
       graph={graph}
       chats={tree.chats}
