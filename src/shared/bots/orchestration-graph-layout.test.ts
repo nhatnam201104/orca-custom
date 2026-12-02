@@ -380,7 +380,20 @@ describe('layoutOrchestrationGraph', () => {
     expect(attention.has(dispatchNodeId('r1'))).toBe(false)
 
     const stats = computeOrchestrationStats(graph)
-    expect(stats).toEqual({ working: 0, asking: 0, failed: 0, completed: 3 })
+    expect(stats).toEqual({ working: 0, asking: 1, failed: 0, completed: 3 })
+
+    const askingGateGraph: OrchestrationGraph = {
+      ...graph,
+      nodes: graph.nodes.map((node) =>
+        node.id === chatNodeId('c1') ? { ...node, status: 'asking' } : node
+      )
+    }
+    expect(computeOrchestrationStats(askingGateGraph)).toEqual({
+      working: 0,
+      asking: 1,
+      failed: 0,
+      completed: 3
+    })
   })
 
   it('computes subtree filter matches for running and attention without altering layout', () => {

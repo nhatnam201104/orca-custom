@@ -28,6 +28,10 @@ function isActiveDispatchAttention(node: OrchestrationGraphNode): boolean {
   return node.status === 'fail' && node.aggregates.attention > 0
 }
 
+function isChatWaitingOnOwner(node: OrchestrationGraphNode): boolean {
+  return node.status === 'asking' || node.aggregates.gate
+}
+
 export function nodeMatchesOrchestrationFilter(
   node: OrchestrationGraphNode,
   filter: OrchestrationFilter
@@ -40,6 +44,9 @@ export function nodeMatchesOrchestrationFilter(
   }
   if (node.kind === 'worker' || node.kind === 'reviewer') {
     return isActiveDispatchAttention(node)
+  }
+  if (node.kind === 'chat') {
+    return isChatWaitingOnOwner(node) || node.aggregates.attention > 0
   }
   return node.status === 'asking' || node.aggregates.attention > 0 || node.aggregates.gate
 }
@@ -137,7 +144,7 @@ export function computeOrchestrationStats(graph: OrchestrationGraph): Orchestrat
   let completed = 0
   for (const node of graph.nodes) {
     if (node.kind === 'chat') {
-      if (node.status === 'asking') {
+      if (isChatWaitingOnOwner(node)) {
         asking += 1
       }
       continue
