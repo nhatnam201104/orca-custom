@@ -369,4 +369,49 @@ describe('BotOrchestrationCanvas', () => {
       expect(boxRightOnScreen).toBeLessThanOrEqual(paneWidth - ORCHESTRATION_DRAWER_WIDTH)
     }
   )
+
+  it('returns focus to the focusable pane instead of document.body when 768 Close unrenders the selected node', async () => {
+    resizeOrchestrationTestPane(766, 716)
+    const view = render(
+      <BotOrchestrationCanvas
+        bot={BOT}
+        graph={CHAT_TREE_FIXTURE_GRAPH}
+        chats={CHAT_TREE_FIXTURE_CHATS}
+        now={FIXED_NOW}
+      />
+    )
+    const pane = view.container.querySelector<HTMLElement>('[data-orchestration-pane]')
+    expect(pane?.getAttribute('tabindex')).toBe('-1')
+    const u1Id = dispatchNodeId('u1')
+
+    clickNode(view.container, u1Id)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    const openTarget = setViewportSpy.mock.lastCall?.[0] as
+      | { x: number; y: number; zoom: number }
+      | undefined
+    expect(openTarget).toBeDefined()
+    if (!openTarget) {
+      return
+    }
+    getViewportSpy.mockReturnValue(openTarget)
+
+    setViewportSpy.mockImplementation(async () => {
+      view.container.querySelector(`.react-flow__node[data-id="${u1Id}"]`)?.remove()
+      return true
+    })
+
+    const closeButton = view.getByRole('button', { name: 'Close' })
+    closeButton.focus()
+    fireEvent.click(closeButton)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+    expect(document.activeElement).toBe(pane)
+    expect(document.activeElement).not.toBe(document.body)
+  })
 })

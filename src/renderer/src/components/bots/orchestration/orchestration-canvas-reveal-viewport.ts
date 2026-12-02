@@ -238,3 +238,21 @@ export function computeSelectionRevealViewport({
     obstructedRight: drawerObstruction(drawerWidth, paneWidth)
   })
 }
+
+export function isNodeVisibleInViewport(
+  layout: OrchestrationLayoutResult,
+  nodeId: string,
+  viewport: OrchestrationViewportTarget,
+  paneWidth: number,
+  paneHeight: number
+): boolean {
+  const box = layout.positions.get(nodeId)
+  if (!box || paneWidth <= 0 || paneHeight <= 0) {
+    return false
+  }
+  const left = box.x * viewport.zoom + viewport.x
+  const top = box.y * viewport.zoom + viewport.y
+  const right = left + box.width * viewport.zoom
+  const bottom = top + box.height * viewport.zoom
+  return right > 0 && left < paneWidth && bottom > 0 && top < paneHeight
+}

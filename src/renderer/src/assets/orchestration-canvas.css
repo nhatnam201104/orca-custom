@@ -52,6 +52,15 @@
   outline-offset: 3px;
 }
 
+.orchestration-canvas [data-orchestration-pane]:focus {
+  outline: none;
+}
+
+.orchestration-canvas [data-orchestration-pane]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 .orchestration-node {
   position: relative;
   width: 64px;

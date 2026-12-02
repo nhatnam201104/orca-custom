@@ -37,6 +37,7 @@ import {
 } from './orchestration-canvas-viewport'
 import { useOrchestrationPaneSize } from './orchestration-canvas-pane-size'
 import {
+  scheduleViewportReveal,
   useOrchestrationDrawerFocus,
   type OrchestrationDrawerControls
 } from './orchestration-canvas-drawer-focus'
@@ -190,38 +191,34 @@ function OrchestrationCanvasInner({
   )
 
   const revealNodes = useCallback(
-    (target: OrchestrationViewportTarget | null): void => {
-      if (!target) {
-        return
-      }
-      requestAnimationFrame(() => {
-        void setViewport(target, { duration: viewportTransitionDuration() })
-      })
+    (target: OrchestrationViewportTarget | null, onSettled?: () => void): void => {
+      scheduleViewportReveal(setViewport, target, viewportTransitionDuration(), onSettled)
     },
     [setViewport]
   )
 
   const setSelectedId = useCallback(
-    (nextId: string | null): void => {
+    (nextId: string | null, onRevealSettled?: () => void): OrchestrationViewportTarget | null => {
       if (controlledSelectedNodeId === undefined) {
         setInternalSelectedId(nextId)
       }
       onSelectNode?.(nextId)
       const pane = paneElement()
       if (!pane || pane.clientWidth <= 0 || pane.clientHeight <= 0) {
-        return
+        onRevealSettled?.()
+        return null
       }
-      revealNodes(
-        computeSelectionRevealViewport({
-          nodeId: nextId,
-          drawerWidth,
-          layout,
-          botSubCounts,
-          currentViewport: getViewport(),
-          paneWidth: pane.clientWidth,
-          paneHeight: pane.clientHeight
-        })
-      )
+      const target = computeSelectionRevealViewport({
+        nodeId: nextId,
+        drawerWidth,
+        layout,
+        botSubCounts,
+        currentViewport: getViewport(),
+        paneWidth: pane.clientWidth,
+        paneHeight: pane.clientHeight
+      })
+      revealNodes(target, onRevealSettled)
+      return target
     },
     [
       controlledSelectedNodeId,
@@ -328,6 +325,7 @@ function OrchestrationCanvasInner({
 
   const { drawerControls, drawerHostRef, handlePaneKeyDown } = useOrchestrationDrawerFocus({
     paneElement,
+    layout,
     selectedNodeId,
     setSelectedId
   })
@@ -362,7 +360,7 @@ function OrchestrationCanvasInner({
       <div
         ref={paneRef}
         tabIndex={-1}
-        className="relative min-h-0 flex-1 overflow-hidden bg-background outline-none"
+        className="relative min-h-0 flex-1 overflow-hidden bg-background"
         onKeyDown={handlePaneKeyDown}
         data-orchestration-pane=""
       >
