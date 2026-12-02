@@ -1879,6 +1879,14 @@
       "activeFilters_one": "Bot options ({{count}} filter active)",
       "activeFilters_other": "Bot options ({{count}} filters active)"
     },
+    "orchestration": {
+      "drawer": {
+        "childrenCount_one": "{{count}} child",
+        "childrenCount_other": "{{count}} children",
+        "phaseWorkers_one": "{{count}} worker",
+        "phaseWorkers_other": "{{count}} workers"
+      }
+    },
     "palette": {
       "scopedStatus_one": "Showing only bots. {{count}} result found.",
       "scopedStatus_other": "Showing only bots. {{count}} results found.",

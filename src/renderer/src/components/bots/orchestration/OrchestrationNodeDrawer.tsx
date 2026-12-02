@@ -221,7 +221,8 @@ export function OrchestrationNodeDrawer({
         <Detail
           label={t('bots.orchestration.drawer.children', 'Children')}
           value={t('bots.orchestration.drawer.childrenCount', '{{count}} children', {
-            count: childCount
+            count: childCount,
+            defaultValue_one: '{{count}} child'
           })}
         />
       </dl>
@@ -252,7 +253,8 @@ export function OrchestrationNodeDrawer({
                 <span className="text-muted-foreground tabular-nums">
                   {row.workers > 0
                     ? t('bots.orchestration.drawer.phaseWorkers', '{{count}} workers', {
-                        count: row.workers
+                        count: row.workers,
+                        defaultValue_one: '{{count}} worker'
                       })
                     : null}
                 </span>
