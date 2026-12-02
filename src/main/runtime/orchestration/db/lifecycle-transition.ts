@@ -98,6 +98,8 @@ const LEGAL_TRANSITIONS: Record<LifecycleEntity, Record<string, readonly string[
   }
 }
 
+const SETTLED_DISPATCH_STATES = new Set(['completed', 'failed', 'circuit_broken'])
+
 // Keep this allow-list narrow: projection values are bound parameters, while
 // column names are interpolated into SQL.
 const PROJECTION_COLUMNS = new Set([
@@ -175,6 +177,9 @@ export function transitionLifecycleWithDb(
     }
   }
   const assignments = [`${entity.state} = ?`, ...projection.map(([column]) => `${column} = ?`)]
+  if (params.entity === 'dispatch' && SETTLED_DISPATCH_STATES.has(params.to)) {
+    assignments.push('progress_note = NULL', 'progress_updated_at = NULL')
+  }
   const values: unknown[] = [
     params.to,
     ...projection.map(([, value]) => value),

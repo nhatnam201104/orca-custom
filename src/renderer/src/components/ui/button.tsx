@@ -67,6 +67,7 @@ const buttonVariants = cva(
         // A quiet secondary link, such as a dialog footer's "Manual steps".
         'link-muted':
           'text-muted-foreground underline-offset-4 hover:text-foreground hover:underline',
+        'link-quiet': 'font-normal text-foreground underline-offset-4 hover:underline',
         // A link-style action on an error line, e.g. "Delete anyway" under a failed row.
         'destructive-link': 'text-destructive underline-offset-4 hover:underline',
         'menu-launch':
