@@ -83,9 +83,8 @@ export function buildOrchestrationFlowElements({
       type: 'orchestrationNode',
       position: { x: box.x, y: box.y },
       draggable: false,
-      selectable: true,
+      selectable: false,
       focusable: true,
-      selected,
       ariaLabel: formatOrchestrationNodeAriaLabel(node, t),
       data: {
         node,

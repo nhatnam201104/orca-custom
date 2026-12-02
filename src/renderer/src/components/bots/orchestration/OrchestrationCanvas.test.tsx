@@ -525,7 +525,7 @@ describe('OrchestrationCanvas', () => {
     return { x: Number(match[1]), zoom: Number(match[3]) }
   }
 
-  it('frames the flow for the pane it measured and shows the drawer only while a node is selected', () => {
+  it('frames the flow for the pane it measured and shows the drawer only while a node is selected', async () => {
     const layout = layoutOrchestrationGraph(SAMPLE_GRAPH, {
       collapsedIds: getDefaultCollapsedNodeIds(SAMPLE_GRAPH)
     })
@@ -561,9 +561,14 @@ describe('OrchestrationCanvas', () => {
       `.react-flow__node[data-id="${dispatchNodeId('u2')}"]`
     )
     if (u2Wrapper) {
+      u2Wrapper.focus()
       fireEvent.keyDown(u2Wrapper, { key: 'Escape' })
     }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
     expect(view.queryByTestId('node-drawer')).toBeNull()
+    expect(document.activeElement).toBe(u2Wrapper)
   })
 
   it('pans a clicked node out from under the drawer without zooming', async () => {

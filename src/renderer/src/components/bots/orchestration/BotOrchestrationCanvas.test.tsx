@@ -216,13 +216,68 @@ describe('BotOrchestrationCanvas', () => {
     clickNode(view.container, u1Id)
     expect((view.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(true)
 
+    u1Wrapper?.focus()
     fireEvent.keyDown(u1Wrapper as HTMLElement, { key: 'Escape' })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
     expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+    expect(document.activeElement).toBe(u1Wrapper)
 
     await act(async () => {
       resolveStopU1?.()
       await Promise.resolve()
     })
+  })
+
+  it('keeps focus on the node after Escape when opened by click, keyboard Enter, or after Stop-confirm', async () => {
+    const view = render(
+      <BotOrchestrationCanvas
+        bot={BOT}
+        graph={CHAT_TREE_FIXTURE_GRAPH}
+        chats={CHAT_TREE_FIXTURE_CHATS}
+        now={FIXED_NOW}
+      />
+    )
+    const u1Id = dispatchNodeId('u1')
+    const u1Wrapper = view.container.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${u1Id}"]`
+    )
+    expect(u1Wrapper).not.toBeNull()
+    if (!u1Wrapper) {
+      return
+    }
+
+    clickNode(view.container, u1Id)
+    u1Wrapper.focus()
+    fireEvent.keyDown(u1Wrapper, { key: 'Escape' })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+    expect(document.activeElement).toBe(u1Wrapper)
+
+    u1Wrapper.focus()
+    fireEvent.keyDown(u1Wrapper, { key: 'Enter' })
+    expect(view.container.querySelector('.orchestration-drawer-host')).not.toBeNull()
+    fireEvent.keyDown(u1Wrapper, { key: 'Escape' })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+    expect(document.activeElement).toBe(u1Wrapper)
+
+    u1Wrapper.focus()
+    fireEvent.keyDown(u1Wrapper, { key: 'Enter' })
+    fireEvent.click(view.getByRole('button', { name: 'Stop' }))
+    fireEvent.click(view.getByRole('button', { name: 'Stop' }))
+    expect(document.activeElement).toBe(u1Wrapper)
+    fireEvent.keyDown(u1Wrapper, { key: 'Escape' })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+    expect(document.activeElement).toBe(u1Wrapper)
   })
 
   it('keeps focus off document.body when a worker settles while stop confirmation is open', async () => {
