@@ -391,7 +391,7 @@ function OrchestrationCanvasInner({
                   setSelectedId(flowNode.id)
                 }
               }}
-              onPaneClick={() => setSelectedId(null)}
+              onPaneClick={selectedNodeId !== null ? () => setSelectedId(null) : undefined}
             >
               <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
               <CanvasViewportControls />

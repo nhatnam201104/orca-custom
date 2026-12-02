@@ -1,7 +1,15 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type * as XyFlow from '@xyflow/react'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { chatNodeId, dispatchNodeId } from '../../../../../shared/bots/orchestration-graph-model'
+import {
+  botNodeId,
+  chatNodeId,
+  dispatchNodeId
+} from '../../../../../shared/bots/orchestration-graph-model'
+import {
+  getDefaultCollapsedNodeIds,
+  layoutOrchestrationGraph
+} from '../../../../../shared/bots/orchestration-graph-layout'
 import { makeTestBot } from '../../../../../shared/bots/bot.test-fixture'
 import { FIXED_NOW } from './orchestration-canvas-fixtures'
 import {
@@ -10,6 +18,7 @@ import {
   CHAT_TREE_FIXTURE_GRAPH
 } from './orchestration-bot-chat-tree-fixtures'
 import { buildBotChatTreeOrchestrationGraph } from './orchestration-canvas-presentation'
+import { ORCHESTRATION_DRAWER_WIDTH } from './orchestration-canvas-viewport'
 import {
   installOrchestrationTestWindow,
   resetOrchestrationTestPane,
@@ -260,4 +269,49 @@ describe('BotOrchestrationCanvas', () => {
     )
     expect(document.activeElement).toBe(u1Wrapper)
   })
+
+  it.each([
+    { label: '1100', paneWidth: 1098, paneHeight: 716, dispatchId: 'u2' },
+    { label: '768', paneWidth: 766, paneHeight: 716, dispatchId: 'u1' }
+  ])(
+    'pans the selected node clear of the drawer on the very first click at $label width',
+    async ({ paneWidth, paneHeight, dispatchId }) => {
+      resizeOrchestrationTestPane(paneWidth, paneHeight)
+      const view = render(
+        <BotOrchestrationCanvas
+          bot={BOT}
+          graph={CHAT_TREE_FIXTURE_GRAPH}
+          chats={CHAT_TREE_FIXTURE_CHATS}
+          now={FIXED_NOW}
+        />
+      )
+      const nodeId = dispatchNodeId(dispatchId)
+      const layout = layoutOrchestrationGraph(CHAT_TREE_FIXTURE_GRAPH, {
+        collapsedIds: getDefaultCollapsedNodeIds(CHAT_TREE_FIXTURE_GRAPH),
+        botSubCounts: new Map([[botNodeId(CHAT_TREE_BOT.id), 3]])
+      })
+      const box = layout.positions.get(nodeId)
+      expect(box).toBeDefined()
+      if (!box) {
+        return
+      }
+
+      setViewportSpy.mockClear()
+      clickNode(view.container, nodeId)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+
+      expect(view.container.querySelector('.orchestration-drawer-host')).not.toBeNull()
+      const target = setViewportSpy.mock.lastCall?.[0] as
+        | { x: number; y: number; zoom: number }
+        | undefined
+      expect(target).toBeDefined()
+      if (!target) {
+        return
+      }
+      const boxRightOnScreen = (box.x + box.width) * target.zoom + target.x
+      expect(boxRightOnScreen).toBeLessThanOrEqual(paneWidth - ORCHESTRATION_DRAWER_WIDTH)
+    }
+  )
 })

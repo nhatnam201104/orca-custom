@@ -95,22 +95,21 @@ export function BotOrchestrationCanvas({
     setSelectedNodeId(null)
   }
   const activeSelectedNodeId = selected ? selected.id : null
-  const renderDrawer = ({
-    close,
-    restoreFocus
-  }: OrchestrationDrawerControls): React.JSX.Element => (
-    <OrchestrationNodeDrawer
-      model={model as OrchestrationNodeDrawerModel}
-      now={now}
-      stopping={stopping}
-      onAnswer={open}
-      onOpenTerminal={open}
-      onMessage={message}
-      onStop={stop}
-      onClose={close}
-      onReturnFocus={restoreFocus}
-    />
-  )
+  const drawerContent = model
+    ? ({ close, restoreFocus }: OrchestrationDrawerControls): React.JSX.Element => (
+        <OrchestrationNodeDrawer
+          model={model}
+          now={now}
+          stopping={stopping}
+          onAnswer={open}
+          onOpenTerminal={open}
+          onMessage={message}
+          onStop={stop}
+          onClose={close}
+          onReturnFocus={restoreFocus}
+        />
+      )
+    : null
 
   return (
     <OrchestrationCanvas
@@ -119,7 +118,7 @@ export function BotOrchestrationCanvas({
       onSelectNode={setSelectedNodeId}
       now={now}
       className={className}
-      drawer={model ? { width: ORCHESTRATION_DRAWER_WIDTH, content: renderDrawer } : null}
+      drawer={{ width: ORCHESTRATION_DRAWER_WIDTH, content: drawerContent }}
     />
   )
 }
