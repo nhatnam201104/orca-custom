@@ -216,11 +216,23 @@ export function useWorkerStop(
   name: string,
   onStopped?: () => void
 ): { stopping: boolean; stop: () => void } {
-  const [stopping, setStopping] = useState(false)
+  const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set())
+  const stopping = dispatchId !== '' && stoppingIds.has(dispatchId)
   const stop = (): void => {
-    setStopping(true)
-    void stopOrchestrationWorker(dispatchId, target, name).finally(() => {
-      setStopping(false)
+    const id = dispatchId
+    if (!id || stoppingIds.has(id)) {
+      return
+    }
+    setStoppingIds((current) => new Set(current).add(id))
+    void stopOrchestrationWorker(id, target, name).finally(() => {
+      setStoppingIds((current) => {
+        if (!current.has(id)) {
+          return current
+        }
+        const next = new Set(current)
+        next.delete(id)
+        return next
+      })
       onStopped?.()
     })
   }

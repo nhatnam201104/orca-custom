@@ -1,8 +1,11 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { botTarget } from '@/lib/bot-hosts'
 import type { Bot } from '../../../../../shared/bot-types'
 import type { BotChatTreeChat } from '../../../../../shared/bots/bot-chat-tree'
-import type { OrchestrationGraph } from '../../../../../shared/bots/orchestration-graph-model'
+import type {
+  OrchestrationGraph,
+  OrchestrationGraphNode
+} from '../../../../../shared/bots/orchestration-graph-model'
 import { botChatTreeWorkerOpen, botChatTreeWorkerRunning } from '../BotChatTreeWorkerRow'
 import { useWorkerStop } from '../WorkerActivityRow'
 import {
@@ -13,8 +16,12 @@ import {
   indexChatTreeWorkers
 } from './orchestration-bot-tree-adapter'
 import { ORCHESTRATION_DRAWER_WIDTH } from './orchestration-canvas-viewport'
-import { buildNodeDrawerModel, isDispatchNode } from './orchestration-node-drawer-model'
-import { OrchestrationCanvas } from './OrchestrationCanvas'
+import {
+  buildNodeDrawerModel,
+  isDispatchNode,
+  type OrchestrationNodeDrawerModel
+} from './orchestration-node-drawer-model'
+import { OrchestrationCanvas, type OrchestrationDrawerControls } from './OrchestrationCanvas'
 import { OrchestrationNodeDrawer } from './OrchestrationNodeDrawer'
 
 export type BotOrchestrationCanvasProps = {
@@ -25,15 +32,22 @@ export type BotOrchestrationCanvasProps = {
   className?: string
 }
 
-export function BotOrchestrationCanvas({
-  bot,
-  graph,
-  chats,
-  now,
-  className
-}: BotOrchestrationCanvasProps): React.JSX.Element {
+type SelectedDrawerState = {
+  selected: OrchestrationGraphNode | null
+  model: OrchestrationNodeDrawerModel | null
+  open: (() => void) | undefined
+  message: (() => void) | undefined
+  stopping: boolean
+  stop: () => void
+}
+
+function useSelectedDrawerState(
+  bot: Bot,
+  graph: OrchestrationGraph,
+  chats: readonly BotChatTreeChat[],
+  selectedNodeId: string | null
+): SelectedDrawerState {
   const target = useMemo(() => botTarget(bot), [bot])
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const workers = useMemo(() => indexChatTreeWorkers(chats), [chats])
   const selected = useMemo(
     () => graph.nodes.find((node) => node.id === selectedNodeId) ?? null,
@@ -60,30 +74,52 @@ export function BotOrchestrationCanvas({
         canStop: stopDispatchId !== ''
       })
     : null
-  const closeDrawer = useCallback((): void => setSelectedNodeId(null), [])
+  return { selected, model, open, message, stopping, stop }
+}
+
+export function BotOrchestrationCanvas({
+  bot,
+  graph,
+  chats,
+  now,
+  className
+}: BotOrchestrationCanvasProps): React.JSX.Element {
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const { selected, model, open, message, stopping, stop } = useSelectedDrawerState(
+    bot,
+    graph,
+    chats,
+    selectedNodeId
+  )
+  if (selectedNodeId !== null && selected === null) {
+    setSelectedNodeId(null)
+  }
+  const activeSelectedNodeId = selected ? selected.id : null
+  const renderDrawer = ({
+    close,
+    restoreFocus
+  }: OrchestrationDrawerControls): React.JSX.Element => (
+    <OrchestrationNodeDrawer
+      model={model as OrchestrationNodeDrawerModel}
+      now={now}
+      stopping={stopping}
+      onAnswer={open}
+      onOpenTerminal={open}
+      onMessage={message}
+      onStop={stop}
+      onClose={close}
+      onReturnFocus={restoreFocus}
+    />
+  )
 
   return (
     <OrchestrationCanvas
       graph={graph}
-      selectedNodeId={selectedNodeId}
+      selectedNodeId={activeSelectedNodeId}
       onSelectNode={setSelectedNodeId}
       now={now}
       className={className}
-      drawer={{
-        width: ORCHESTRATION_DRAWER_WIDTH,
-        content: model ? (
-          <OrchestrationNodeDrawer
-            model={model}
-            now={now}
-            stopping={stopping}
-            onAnswer={open}
-            onOpenTerminal={open}
-            onMessage={message}
-            onStop={stop}
-            onClose={closeDrawer}
-          />
-        ) : null
-      }}
+      drawer={model ? { width: ORCHESTRATION_DRAWER_WIDTH, content: renderDrawer } : null}
     />
   )
 }

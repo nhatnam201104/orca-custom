@@ -1,21 +1,13 @@
-import {
-  isAttentionNodeStatus,
-  type OrchestrationLayoutResult
-} from '../../../../../shared/bots/orchestration-graph-layout'
-import {
-  OWNER_NODE_ID,
-  type OrchestrationGraphNode
-} from '../../../../../shared/bots/orchestration-graph-types'
+import type { OrchestrationLayoutResult } from '../../../../../shared/bots/orchestration-graph-layout'
 import {
   anyBehindControls,
   behindControls,
   centerRect,
   clampRectInside,
   computeLayoutContentBounds,
-  computeNodeVisualRect,
   controlsReservedHeight,
+  controlsReservedWidth,
   expandRect,
-  ORCHESTRATION_LEGIBLE_MIN_ZOOM,
   ORCHESTRATION_READABLE_MIN_ZOOM,
   rectWithin,
   safeRect,
@@ -24,6 +16,12 @@ import {
   type OrchestrationViewportRect,
   type OrchestrationViewportTarget
 } from './orchestration-canvas-viewport-geometry'
+import {
+  collectPriorityTiers,
+  unionPriorityRects,
+  type OrchestrationPriorityNode,
+  type OrchestrationPriorityTiers
+} from './orchestration-canvas-viewport-tiers'
 
 export {
   ORCHESTRATION_CANVAS_MAX_ZOOM,
@@ -33,70 +31,184 @@ export {
   type OrchestrationViewportTarget
 } from './orchestration-canvas-viewport-geometry'
 
-function needsOwnerAttention(node: OrchestrationGraphNode): boolean {
-  if (node.kind === 'worker' || node.kind === 'reviewer') {
-    return isAttentionNodeStatus(node.status)
-  }
-  return node.kind === 'chat' && node.status === 'asking'
+function fitZoom(rect: OrchestrationViewportRect, safe: OrchestrationSafeRect): number {
+  const availW = Math.max(1, safe.right - safe.left)
+  const availH = Math.max(1, safe.bottom - safe.top)
+  return Math.min(availW / rect.width, availH / rect.height)
 }
 
-function isOpenForItsHost(node: OrchestrationGraphNode): boolean {
-  return (
-    (node.kind === 'worker' || node.kind === 'reviewer') &&
-    (node.status === 'working' || node.status === 'unverifiable')
-  )
+function clampDefaultZoom(zoom: number): number {
+  return Math.min(1, Math.max(ORCHESTRATION_READABLE_MIN_ZOOM, zoom))
 }
 
-function countFullyShown(
-  mustSee: ReadonlyMap<string, OrchestrationViewportRect>,
-  viewport: OrchestrationViewportTarget,
-  safe: OrchestrationSafeRect,
-  paneHeight: number
-): number {
-  let score = 0
-  for (const [id, rect] of mustSee) {
-    const onScreen = screenRect(rect, viewport)
-    if (rectWithin(onScreen, safe) && !behindControls(onScreen, paneHeight)) {
-      score += id === OWNER_NODE_ID ? 1 : 2
-    }
-  }
-  return score
-}
-
-function bestWindow(
-  mustSee: ReadonlyMap<string, OrchestrationViewportRect>,
+function windowCandidates(
+  rect: OrchestrationViewportRect,
   zoom: number,
+  safe: OrchestrationSafeRect
+): OrchestrationViewportTarget[] {
+  const centered = centerRect(rect, zoom, safe)
+  const leftX = safe.left - rect.x * zoom
+  const rightX = safe.right - (rect.x + rect.width) * zoom
+  const topY = safe.top - rect.y * zoom
+  const bottomY = safe.bottom - (rect.y + rect.height) * zoom
+  return [
+    { x: centered.x, y: centered.y, zoom },
+    { x: leftX, y: topY, zoom },
+    { x: rightX, y: topY, zoom },
+    { x: leftX, y: bottomY, zoom },
+    { x: rightX, y: bottomY, zoom }
+  ]
+}
+
+function pickBestTierSubset(
+  tier: readonly OrchestrationPriorityNode[],
   safe: OrchestrationSafeRect,
   paneHeight: number
-): OrchestrationViewportTarget {
-  let best: OrchestrationViewportTarget = { x: safe.left, y: safe.top, zoom }
-  let bestScore = -1
-  for (const rect of mustSee.values()) {
-    const centered = centerRect(rect, zoom, safe)
-    const clamped = clampRectInside(rect, { x: centered.x, y: centered.y, zoom }, safe)
-    const viewport = { x: clamped.x, y: clamped.y, zoom }
-    const score = countFullyShown(mustSee, viewport, safe, paneHeight)
-    if (score > bestScore) {
-      bestScore = score
-      best = viewport
+): OrchestrationPriorityNode[] {
+  const zoom = ORCHESTRATION_READABLE_MIN_ZOOM
+  let best: OrchestrationPriorityNode[] = tier.length > 0 ? [tier[0]] : []
+  let bestCount = -1
+  let bestWaiting = -1
+  for (const anchor of tier) {
+    for (const candidate of windowCandidates(anchor.rect, zoom, safe)) {
+      const captured: OrchestrationPriorityNode[] = []
+      let waiting = 0
+      for (const node of tier) {
+        const onScreen = screenRect(node.rect, candidate)
+        if (rectWithin(onScreen, safe) && !behindControls(onScreen, paneHeight)) {
+          captured.push(node)
+          if (node.waiting) {
+            waiting += 1
+          }
+        }
+      }
+      if (captured.length > bestCount || (captured.length === bestCount && waiting > bestWaiting)) {
+        bestCount = captured.length
+        bestWaiting = waiting
+        best = captured
+      }
     }
   }
   return best
 }
 
-function fitZoom(rect: OrchestrationViewportRect, availW: number, availH: number): number {
-  return Math.min(availW / rect.width, availH / rect.height)
+function selectFramedNodes(
+  orderedTiers: readonly (readonly OrchestrationPriorityNode[])[],
+  safe: OrchestrationSafeRect,
+  paneHeight: number
+): OrchestrationPriorityNode[] {
+  let framed: OrchestrationPriorityNode[] = []
+  let bounds: OrchestrationViewportRect | null = null
+  for (const tier of orderedTiers) {
+    if (tier.length === 0) {
+      continue
+    }
+    const tierBounds = unionPriorityRects(tier)
+    const combined = tierBounds ? expandRect(bounds, tierBounds) : bounds
+    if (combined && fitZoom(combined, safe) >= ORCHESTRATION_READABLE_MIN_ZOOM) {
+      framed = [...framed, ...tier]
+      bounds = combined
+      continue
+    }
+    if (framed.length === 0) {
+      framed = pickBestTierSubset(tier, safe, paneHeight)
+      bounds = unionPriorityRects(framed)
+      continue
+    }
+    for (const node of tier) {
+      const withNode = expandRect(bounds, node.rect)
+      if (fitZoom(withNode, safe) >= ORCHESTRATION_READABLE_MIN_ZOOM) {
+        framed = [...framed, node]
+        bounds = withNode
+      }
+    }
+  }
+  return framed
 }
 
-function activeFrameZoom(fitShould: number, fitMust: number, readable: boolean): number {
-  const floor = readable ? ORCHESTRATION_READABLE_MIN_ZOOM : ORCHESTRATION_LEGIBLE_MIN_ZOOM
-  if (fitShould >= floor) {
-    return Math.min(1, fitShould)
+function frameIdleGraph(
+  all: OrchestrationViewportRect,
+  owner: readonly OrchestrationPriorityNode[],
+  safe: OrchestrationSafeRect
+): OrchestrationViewportTarget {
+  const zoom = clampDefaultZoom(fitZoom(all, safe))
+  const availW = Math.max(1, safe.right - safe.left)
+  const availH = Math.max(1, safe.bottom - safe.top)
+  const centered = centerRect(all, zoom, safe)
+  const start: OrchestrationViewportTarget = {
+    x: all.width * zoom <= availW ? centered.x : safe.left - all.x * zoom,
+    y: all.height * zoom <= availH ? centered.y : safe.top - all.y * zoom,
+    zoom
   }
-  if (readable) {
-    return fitMust >= floor ? floor : Math.max(ORCHESTRATION_LEGIBLE_MIN_ZOOM, fitMust)
+  const ownerRect = owner[0]?.rect
+  if (!ownerRect) {
+    return start
   }
-  return Math.max(ORCHESTRATION_LEGIBLE_MIN_ZOOM, Math.min(1, fitMust))
+  const clamped = clampRectInside(ownerRect, start, safe)
+  return { x: clamped.x, y: clamped.y, zoom }
+}
+
+function frameActiveTiers(
+  tiers: OrchestrationPriorityTiers,
+  safe: OrchestrationSafeRect,
+  paneHeight: number
+): { viewport: OrchestrationViewportTarget; framedRects: OrchestrationViewportRect[] } | null {
+  const framed = selectFramedNodes(
+    [tiers.focus, tiers.attention, tiers.running, tiers.owner],
+    safe,
+    paneHeight
+  )
+  const bounds = unionPriorityRects(framed)
+  if (!bounds) {
+    return null
+  }
+  const zoom = clampDefaultZoom(fitZoom(bounds, safe))
+  const centered = centerRect(bounds, zoom, safe)
+  const clamped = clampRectInside(bounds, { x: centered.x, y: centered.y, zoom }, safe)
+  return {
+    viewport: { x: clamped.x, y: clamped.y, zoom },
+    framedRects: framed.map((node) => node.rect)
+  }
+}
+
+function shiftRightClearOfControls(
+  framedRects: readonly OrchestrationViewportRect[],
+  viewport: OrchestrationViewportTarget,
+  safe: OrchestrationSafeRect,
+  paneHeight: number
+): OrchestrationViewportTarget | null {
+  const clearX = controlsReservedWidth()
+  let shift = 0
+  let maxRight = Number.NEGATIVE_INFINITY
+  for (const rect of framedRects) {
+    const onScreen = screenRect(rect, viewport)
+    maxRight = Math.max(maxRight, onScreen.x + onScreen.width)
+    if (behindControls(onScreen, paneHeight)) {
+      shift = Math.max(shift, clearX - onScreen.x)
+    }
+  }
+  if (shift <= 0 || maxRight + shift > safe.right) {
+    return null
+  }
+  const shifted = { ...viewport, x: viewport.x + shift }
+  return anyBehindControls(framedRects, shifted, paneHeight) ? null : shifted
+}
+
+function frameTiersForSafe(
+  tiers: OrchestrationPriorityTiers,
+  all: OrchestrationViewportRect,
+  safe: OrchestrationSafeRect,
+  paneHeight: number
+): { viewport: OrchestrationViewportTarget; framedRects: OrchestrationViewportRect[] } | null {
+  const idle =
+    tiers.focus.length === 0 && tiers.attention.length === 0 && tiers.running.length === 0
+  if (idle) {
+    return {
+      viewport: frameIdleGraph(all, tiers.owner, safe),
+      framedRects: tiers.owner.map((node) => node.rect)
+    }
+  }
+  return frameActiveTiers(tiers, safe, paneHeight)
 }
 
 export function computeInitialOrchestrationViewport({
@@ -104,7 +216,6 @@ export function computeInitialOrchestrationViewport({
   botSubCounts,
   paneWidth,
   paneHeight,
-  bigGraph = false,
   focusNodeId = null,
   obstructedRight = 0
 }: {
@@ -123,82 +234,24 @@ export function computeInitialOrchestrationViewport({
   if (!all) {
     return null
   }
-
-  const mustSee = new Map<string, OrchestrationViewportRect>()
-  const active = new Map<string, OrchestrationViewportRect>()
-  for (const node of layout.visibleNodes) {
-    const box = layout.positions.get(node.id)
-    if (!box) {
-      continue
-    }
-    const rect = computeNodeVisualRect(node, box)
-    if (node.id === OWNER_NODE_ID || needsOwnerAttention(node)) {
-      mustSee.set(node.id, rect)
-    }
-    if (needsOwnerAttention(node) || isOpenForItsHost(node)) {
-      active.set(node.id, rect)
-    }
-  }
-  const focusNode = focusNodeId
-    ? layout.visibleNodes.find((node) => node.id === focusNodeId)
-    : undefined
-  const focusBox = focusNode ? layout.positions.get(focusNode.id) : undefined
-  if (focusNode && focusBox) {
-    mustSee.set(focusNode.id, computeNodeVisualRect(focusNode, focusBox))
-  }
-  let mustBounds: OrchestrationViewportRect | null = null
-  for (const rect of mustSee.values()) {
-    mustBounds = expandRect(mustBounds, rect)
-  }
-  if (!mustBounds) {
+  const tiers = collectPriorityTiers(layout, focusNodeId)
+  const baseSafe = safeRect(paneWidth, paneHeight, obstructedRight, 0)
+  const initial = frameTiersForSafe(tiers, all, baseSafe, paneHeight)
+  if (!initial) {
     return null
   }
-
-  const frame = (reserveBottom: number): OrchestrationViewportTarget => {
-    const safe = safeRect(paneWidth, paneHeight, obstructedRight, reserveBottom)
-    const availW = Math.max(1, safe.right - safe.left)
-    const availH = Math.max(1, safe.bottom - safe.top)
-    let zoom: number
-    let target: OrchestrationViewportRect
-    if (active.size === 0 && !focusBox) {
-      const fitX = availW / all.width
-      const fitBoth = Math.min(fitX, availH / all.height)
-      zoom =
-        fitBoth >= 1
-          ? 1
-          : bigGraph
-            ? Math.max(ORCHESTRATION_LEGIBLE_MIN_ZOOM, fitBoth)
-            : fitX >= ORCHESTRATION_READABLE_MIN_ZOOM
-              ? Math.max(ORCHESTRATION_READABLE_MIN_ZOOM, fitBoth)
-              : Math.max(ORCHESTRATION_LEGIBLE_MIN_ZOOM, fitX)
-      target = all
-    } else {
-      target = mustBounds
-      for (const rect of active.values()) {
-        target = expandRect(target, rect)
-      }
-      const fitShould = fitZoom(target, availW, availH)
-      const fitMust = fitZoom(mustBounds, availW, availH)
-      zoom = activeFrameZoom(fitShould, fitMust, !bigGraph)
-    }
-    if (mustBounds.width * zoom > availW || mustBounds.height * zoom > availH) {
-      return bestWindow(mustSee, zoom, safe, paneHeight)
-    }
-    const scaledW = target.width * zoom
-    const scaledH = target.height * zoom
-    const centered = centerRect(target, zoom, safe)
-    const start = {
-      x: scaledW <= availW ? centered.x : safe.left - target.x * zoom,
-      y: scaledH <= availH ? centered.y : safe.top - target.y * zoom,
-      zoom
-    }
-    const clamped = clampRectInside(mustBounds, start, safe)
-    return { x: clamped.x, y: clamped.y, zoom }
+  if (!anyBehindControls(initial.framedRects, initial.viewport, paneHeight)) {
+    return initial.viewport
   }
-
-  const framed = frame(0)
-  if (anyBehindControls(mustSee.values(), framed, paneHeight)) {
-    return frame(controlsReservedHeight())
+  const shifted = shiftRightClearOfControls(
+    initial.framedRects,
+    initial.viewport,
+    baseSafe,
+    paneHeight
+  )
+  if (shifted) {
+    return shifted
   }
-  return framed
+  const liftedSafe = safeRect(paneWidth, paneHeight, obstructedRight, controlsReservedHeight())
+  return frameTiersForSafe(tiers, all, liftedSafe, paneHeight)?.viewport ?? initial.viewport
 }

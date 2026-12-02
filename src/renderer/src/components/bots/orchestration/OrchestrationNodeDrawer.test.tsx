@@ -121,4 +121,54 @@ describe('OrchestrationNodeDrawer', () => {
     fireEvent.click(stop)
     expect(onStop).toHaveBeenCalledTimes(1)
   })
+
+  it('shows chat waiting copy instead of the worker question banner for a chat with live needs-you', () => {
+    const baseChat = V3_GRAPH.nodes.find((candidate) => candidate.kind === 'chat')
+    expect(baseChat).toBeDefined()
+    if (!baseChat) {
+      return
+    }
+    const askingChat: OrchestrationGraphNode = {
+      ...baseChat,
+      status: 'asking',
+      pendingQuestion: null
+    }
+    const view = render(
+      <OrchestrationNodeDrawer
+        model={buildNodeDrawerModel({ graph: V3_GRAPH, node: askingChat })}
+        now={FIXED_NOW}
+      />
+    )
+
+    expect(view.getByText('This chat is waiting for you')).toBeTruthy()
+    expect(view.queryByText('This worker is waiting for your answer.')).toBeNull()
+    expect(view.queryByText('?')).toBeNull()
+  })
+
+  it('stops Escape propagation when closing from drawer text and uses unique heading ids', () => {
+    const onClose = vi.fn()
+    const parentKeyDown = vi.fn()
+    const view = render(
+      <div onKeyDown={parentKeyDown}>
+        <OrchestrationNodeDrawer model={modelOf(RUNNING)} now={FIXED_NOW} onClose={onClose} />
+        <OrchestrationNodeDrawer model={modelOf(FAILED)} now={FIXED_NOW} />
+      </div>
+    )
+    const drawers = view.container.querySelectorAll<HTMLElement>('.orchestration-drawer')
+    expect(drawers).toHaveLength(2)
+    const firstLabelId = drawers[0]?.getAttribute('aria-labelledby')
+    const secondLabelId = drawers[1]?.getAttribute('aria-labelledby')
+    expect(firstLabelId).toBeTruthy()
+    expect(firstLabelId).not.toBe('orchestration-drawer-title')
+    expect(firstLabelId).not.toBe(secondLabelId)
+    expect(drawers[0]?.getAttribute('tabindex')).toBe('-1')
+
+    const heading = drawers[0]?.querySelector('h3')
+    expect(heading?.id).toBe(firstLabelId)
+    if (heading) {
+      fireEvent.keyDown(heading, { key: 'Escape' })
+    }
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(parentKeyDown).not.toHaveBeenCalled()
+  })
 })

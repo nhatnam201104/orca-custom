@@ -56,7 +56,7 @@ function OfflineHeader({ bot }: { bot: Bot }): React.JSX.Element {
 }
 
 /** Why this bot's chats couldn't be listed. */
-function ChatsReadNote({ retry }: { retry: () => void }): React.JSX.Element {
+export function ChatsReadNote({ retry }: { retry: () => void }): React.JSX.Element {
   const t = useTranslate()
   return (
     <p className={NOTE}>

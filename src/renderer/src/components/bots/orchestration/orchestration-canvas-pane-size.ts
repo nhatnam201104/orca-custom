@@ -8,6 +8,13 @@ function measurePane(pane: HTMLElement): OrchestrationCanvasPaneSize | null {
   return width > 0 && height > 0 ? { width, height } : null
 }
 
+function samePaneSize(
+  current: OrchestrationCanvasPaneSize | null,
+  next: OrchestrationCanvasPaneSize
+): boolean {
+  return current !== null && current.width === next.width && current.height === next.height
+}
+
 export function useOrchestrationPaneSize(): {
   paneRef: (element: HTMLDivElement | null) => void
   paneElement: () => HTMLDivElement | null
@@ -24,22 +31,17 @@ export function useOrchestrationPaneSize(): {
     if (!element) {
       return
     }
-    const measured = measurePane(element)
-    if (measured) {
-      setPaneSize(measured)
-      return
+    const update = (): void => {
+      const measured = measurePane(element)
+      if (measured) {
+        setPaneSize((current) => (samePaneSize(current, measured) ? current : measured))
+      }
     }
+    update()
     if (typeof ResizeObserver === 'undefined') {
       return
     }
-    const observer = new ResizeObserver(() => {
-      const later = measurePane(element)
-      if (later) {
-        observer.disconnect()
-        observerRef.current = null
-        setPaneSize(later)
-      }
-    })
+    const observer = new ResizeObserver(update)
     observer.observe(element)
     observerRef.current = observer
   }, [])

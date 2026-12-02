@@ -1,8 +1,11 @@
 import { defineFixture } from '../../../component-fixtures/component-fixture'
 import { fixtureCos } from '../../../component-fixtures/fixture-bot-panel'
 import type { Bot } from '../../../../../shared/bot-types'
+import type { BotChatTree } from '../use-bot-chat-tree'
 import { BotOrchestrationCanvas } from './BotOrchestrationCanvas'
+import { BotOrchestrationTabBody } from './BotOrchestrationTab'
 import { FIXED_NOW } from './orchestration-canvas-fixtures'
+import { buildBotChatTreeOrchestrationGraph } from './orchestration-canvas-presentation'
 import {
   CHAT_TREE_BOT,
   CHAT_TREE_FIXTURE_CHATS,
@@ -18,15 +21,48 @@ const BOT: Bot = {
 
 const SETTLE_MS = 320
 
-function renderCanvas(): React.JSX.Element {
+const GATE_FOCUS_CHATS = CHAT_TREE_FIXTURE_CHATS.map((chat) =>
+  chat.chatId === 'c3'
+    ? {
+        ...chat,
+        running: chat.running.filter((worker) => worker.dispatchId === 'u1'),
+        runningTotal: 1,
+        finished: [],
+        finishedTotal: 0,
+        failedTotal: 0
+      }
+    : chat
+)
+const GATE_FOCUS_GRAPH = buildBotChatTreeOrchestrationGraph(CHAT_TREE_BOT, GATE_FOCUS_CHATS)
+
+function emptyTree(state: BotChatTree['state']): BotChatTree {
+  return {
+    chats: [],
+    workspaceChats: {},
+    loadMore: () => {},
+    state,
+    refreshFailed: false,
+    landed: state === 'ready',
+    changeUnread: false,
+    retry: () => {}
+  }
+}
+
+function renderCanvas(
+  chats = CHAT_TREE_FIXTURE_CHATS,
+  graph = CHAT_TREE_FIXTURE_GRAPH
+): React.JSX.Element {
   return (
     <div className="flex h-[760px] w-full flex-col bg-background">
-      <BotOrchestrationCanvas
-        bot={BOT}
-        graph={CHAT_TREE_FIXTURE_GRAPH}
-        chats={CHAT_TREE_FIXTURE_CHATS}
-        now={FIXED_NOW}
-      />
+      <BotOrchestrationCanvas bot={BOT} graph={graph} chats={chats} now={FIXED_NOW} />
+    </div>
+  )
+}
+
+function renderTab(state: BotChatTree['state']): React.JSX.Element {
+  return (
+    <div className="flex h-[760px] w-full flex-col bg-background">
+      <BotOrchestrationTabBody bot={BOT} tree={emptyTree(state)} now={FIXED_NOW} />
     </div>
   )
 }
@@ -63,13 +99,13 @@ async function selectNode(frame: HTMLElement, nodeId: string): Promise<HTMLEleme
 
 export const drawerDefault = defineFixture({
   width: 1100,
-  render: renderCanvas,
+  render: () => renderCanvas(),
   interact: waitForFlow
 })
 
 export const drawerWorker = defineFixture({
   width: 1100,
-  render: renderCanvas,
+  render: () => renderCanvas(),
   interact: async (frame) => {
     await selectNode(frame, 'dispatch:u1')
   }
@@ -77,7 +113,7 @@ export const drawerWorker = defineFixture({
 
 export const drawerAskingWorker = defineFixture({
   width: 1100,
-  render: renderCanvas,
+  render: () => renderCanvas(),
   interact: async (frame) => {
     await selectNode(frame, 'dispatch:u2')
   }
@@ -85,7 +121,7 @@ export const drawerAskingWorker = defineFixture({
 
 export const drawerChat = defineFixture({
   width: 1100,
-  render: renderCanvas,
+  render: () => renderCanvas(),
   interact: async (frame) => {
     await selectNode(frame, 'chat:c3')
   }
@@ -93,7 +129,7 @@ export const drawerChat = defineFixture({
 
 export const drawerStopConfirm = defineFixture({
   width: 1100,
-  render: renderCanvas,
+  render: () => renderCanvas(),
   interact: async (frame) => {
     const drawer = await selectNode(frame, 'dispatch:u1')
     drawer.querySelector<HTMLButtonElement>('[data-variant="ghost-destructive"]')?.click()
@@ -103,8 +139,30 @@ export const drawerStopConfirm = defineFixture({
 
 export const drawerNarrowPanel = defineFixture({
   width: 340,
-  render: renderCanvas,
+  render: () => renderCanvas(),
   interact: async (frame) => {
     await selectNode(frame, 'dispatch:u1')
   }
+})
+
+export const loading = defineFixture({
+  width: 1100,
+  render: () => renderTab('loading')
+})
+
+export const error = defineFixture({
+  width: 1100,
+  render: () => renderTab('failed')
+})
+
+export const default768 = defineFixture({
+  width: 768,
+  render: () => renderCanvas(),
+  interact: waitForFlow
+})
+
+export const gateInViewDefault = defineFixture({
+  width: 1100,
+  render: () => renderCanvas(GATE_FOCUS_CHATS, GATE_FOCUS_GRAPH),
+  interact: waitForFlow
 })

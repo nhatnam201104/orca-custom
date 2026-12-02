@@ -23,7 +23,12 @@ import {
   layoutOrchestrationGraph
 } from '../../../../../shared/bots/orchestration-graph-layout'
 import type { BotChatTreeChat } from '../../../../../shared/bots/bot-chat-tree'
-import { installOrchestrationTestWindow } from './orchestration-canvas-test-window.test-support'
+import {
+  installOrchestrationTestWindow,
+  orchestrationTestObserverCount,
+  resetOrchestrationTestPane,
+  resizeOrchestrationTestPane
+} from './orchestration-canvas-test-window.test-support'
 import { OrchestrationCanvas } from './OrchestrationCanvas'
 
 const { setViewportSpy } = vi.hoisted(() => ({ setViewportSpy: vi.fn() }))
@@ -42,6 +47,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup()
+  resetOrchestrationTestPane()
 })
 
 const FIXED_NOW = 1_764_600_000_000
@@ -605,5 +611,71 @@ describe('OrchestrationCanvas', () => {
     expect((u2Box.x + u2Box.width + 18) * target.zoom + target.x).toBeLessThanOrEqual(
       1400 - drawerWidth
     )
+  })
+
+  it('tracks live pane resizes for drawer width and disconnects the ResizeObserver on unmount', () => {
+    const view = render(
+      <OrchestrationCanvas
+        graph={SAMPLE_GRAPH}
+        now={FIXED_NOW}
+        defaultSelectedNodeId={dispatchNodeId('u2')}
+        drawer={{ width: 300, content: <aside data-testid="node-drawer">Details</aside> }}
+      />
+    )
+    const host = (): HTMLElement | null =>
+      view.container.querySelector<HTMLElement>('.orchestration-drawer-host')
+    expect(host()?.style.width).toBe('300px')
+    expect(orchestrationTestObserverCount()).toBeGreaterThan(0)
+
+    act(() => {
+      resizeOrchestrationTestPane(360, 700)
+    })
+    expect(host()?.style.width).toBe('360px')
+
+    act(() => {
+      resizeOrchestrationTestPane(1100, 700)
+    })
+    expect(host()?.style.width).toBe('300px')
+
+    view.unmount()
+    expect(orchestrationTestObserverCount()).toBe(0)
+  })
+
+  it('unmounts the drawer host completely when the selected node disappears from the graph', () => {
+    const view = render(
+      <OrchestrationCanvas
+        graph={SAMPLE_GRAPH}
+        now={FIXED_NOW}
+        defaultSelectedNodeId={dispatchNodeId('u2')}
+        drawer={{ width: 300, content: <aside data-testid="node-drawer">Details</aside> }}
+      />
+    )
+    expect(view.container.querySelector('.orchestration-drawer-host')).not.toBeNull()
+
+    const withoutU2 = {
+      nodes: SAMPLE_GRAPH.nodes.filter((node) => node.id !== dispatchNodeId('u2')),
+      edges: SAMPLE_GRAPH.edges.filter(
+        (edge) => edge.from !== dispatchNodeId('u2') && edge.to !== dispatchNodeId('u2')
+      )
+    }
+    view.rerender(
+      <OrchestrationCanvas
+        graph={withoutU2}
+        now={FIXED_NOW}
+        drawer={{ width: 300, content: <aside data-testid="node-drawer">Details</aside> }}
+      />
+    )
+    expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+  })
+
+  it('exposes aria-expanded on branch fold buttons', () => {
+    const { container } = render(<OrchestrationCanvas graph={SAMPLE_GRAPH} now={FIXED_NOW} />)
+    const chatNode = container.querySelector(`[data-node-id="${chatNodeId('c2')}"]`)
+    const foldButton = chatNode?.querySelector<HTMLButtonElement>('.orchestration-fold-btn')
+    expect(foldButton?.getAttribute('aria-expanded')).toBe('false')
+    if (foldButton) {
+      fireEvent.click(foldButton)
+    }
+    expect(foldButton?.getAttribute('aria-expanded')).toBe('true')
   })
 })

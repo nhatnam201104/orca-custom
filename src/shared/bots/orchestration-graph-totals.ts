@@ -19,6 +19,51 @@ export type SubtreeTotals = {
   maxPhaseIndex: number | null
 }
 
+function isDigitChar(code: number): boolean {
+  return code >= 48 && code <= 57
+}
+
+function compareDigitRuns(a: string, b: string): number {
+  const ta = a.replace(/^0+/, '')
+  const tb = b.replace(/^0+/, '')
+  if (ta.length !== tb.length) {
+    return ta.length - tb.length
+  }
+  return compareText(ta, tb) || a.length - b.length
+}
+
+function compareNaturalText(a: string, b: string): number {
+  let i = 0
+  let j = 0
+  while (i < a.length && j < b.length) {
+    const ca = a.charCodeAt(i)
+    const cb = b.charCodeAt(j)
+    if (isDigitChar(ca) && isDigitChar(cb)) {
+      let ei = i
+      while (ei < a.length && isDigitChar(a.charCodeAt(ei))) {
+        ei += 1
+      }
+      let ej = j
+      while (ej < b.length && isDigitChar(b.charCodeAt(ej))) {
+        ej += 1
+      }
+      const diff = compareDigitRuns(a.slice(i, ei), b.slice(j, ej))
+      if (diff !== 0) {
+        return diff
+      }
+      i = ei
+      j = ej
+      continue
+    }
+    if (ca !== cb) {
+      return ca - cb
+    }
+    i += 1
+    j += 1
+  }
+  return a.length - b.length
+}
+
 export function buildChildrenIndex(
   allNodes: ReadonlyMap<string, DraftNode>
 ): Map<string, DraftNode[]> {
@@ -36,7 +81,7 @@ export function buildChildrenIndex(
   }
   for (const list of childrenByParent.values()) {
     if (list.length > 1) {
-      list.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || compareText(a.id, b.id))
+      list.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || compareNaturalText(a.id, b.id))
     }
   }
   return childrenByParent

@@ -89,6 +89,22 @@ describe('layoutOrchestrationGraph', () => {
     })
   })
 
+  it('orders numbered siblings as numbers, so worker 4 sits above worker 27', () => {
+    const graph = buildOrchestrationGraph({
+      bots: [makeBot()],
+      chats: [makeChat()],
+      rows: ['w27', 'w4', 'w28'].map((dispatchId) => makeRow({ dispatchId }))
+    })
+    const layout = layoutOrchestrationGraph(graph)
+
+    const topToBottom = layout.visibleNodes
+      .filter((node) => node.kind === 'worker')
+      .sort((a, b) => (layout.positions.get(a.id)?.y ?? 0) - (layout.positions.get(b.id)?.y ?? 0))
+      .map((node) => node.dispatchId)
+
+    expect(topToBottom).toEqual(['w4', 'w27', 'w28'])
+  })
+
   it('assigns x strictly by depth and centers parents on their visible children', () => {
     const graph = buildOrchestrationGraph({
       bots: [makeBot({ id: 'lt' })],

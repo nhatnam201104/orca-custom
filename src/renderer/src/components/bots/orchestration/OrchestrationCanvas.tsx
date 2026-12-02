@@ -37,6 +37,10 @@ import {
 } from './orchestration-canvas-viewport'
 import { useOrchestrationPaneSize } from './orchestration-canvas-pane-size'
 import {
+  useOrchestrationDrawerFocus,
+  type OrchestrationDrawerControls
+} from './orchestration-canvas-drawer-focus'
+import {
   computeSelectionRevealViewport,
   computeUnfoldRevealViewport
 } from './orchestration-canvas-reveal-viewport'
@@ -62,9 +66,11 @@ const EDGE_TYPES: EdgeTypes = {
   orchestrationEdge: OrchestrationCanvasEdge
 }
 
+export type { OrchestrationDrawerControls }
+
 export type OrchestrationCanvasDrawer = {
   width: number
-  content: React.ReactNode
+  content: React.ReactNode | ((controls: OrchestrationDrawerControls) => React.ReactNode)
 }
 
 export type OrchestrationCanvasProps = {
@@ -121,8 +127,16 @@ function OrchestrationCanvasInner({
   const [foldOverrides, setFoldOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const [legendOpen, setLegendOpen] = useState(false)
 
-  const selectedNodeId =
+  const rawSelectedNodeId =
     controlledSelectedNodeId !== undefined ? controlledSelectedNodeId : internalSelectedId
+  const hasSelectedNode = useMemo(
+    () => rawSelectedNodeId !== null && graph.nodes.some((node) => node.id === rawSelectedNodeId),
+    [graph.nodes, rawSelectedNodeId]
+  )
+  if (controlledSelectedNodeId === undefined && internalSelectedId !== null && !hasSelectedNode) {
+    setInternalSelectedId(null)
+  }
+  const selectedNodeId = hasSelectedNode ? rawSelectedNodeId : null
   const filter = controlledFilter !== undefined ? controlledFilter : internalFilter
   const liveNow = useNow(15_000, providedNow === undefined)
   const now = providedNow ?? liveNow
@@ -312,30 +326,20 @@ function OrchestrationCanvasInner({
     ]
   )
 
-  const handlePaneKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLDivElement>): void => {
-      const target = event.target
-      if (!(target instanceof HTMLElement) || !target.classList.contains('react-flow__node')) {
-        return
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setSelectedId(null)
-        return
-      }
-      if (event.key !== 'Enter' && event.key !== ' ') {
-        return
-      }
-      const nodeId = target.dataset.id
-      if (!nodeId || !target.classList.contains('react-flow__node-orchestrationNode')) {
-        return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      setSelectedId(nodeId)
-    },
-    [setSelectedId]
-  )
+  const { drawerControls, drawerHostRef, handlePaneKeyDown } = useOrchestrationDrawerFocus({
+    paneElement,
+    selectedNodeId,
+    setSelectedId
+  })
+
+  const drawerContent =
+    selectedNodeId !== null && drawer
+      ? typeof drawer.content === 'function'
+        ? drawer.content(drawerControls)
+        : drawer.content
+      : null
+  const showDrawerHost =
+    drawerContent !== null && drawerContent !== undefined && drawerContent !== false
 
   const legendBarId = 'orchestration-canvas-legend'
 
@@ -357,7 +361,8 @@ function OrchestrationCanvasInner({
 
       <div
         ref={paneRef}
-        className="relative min-h-0 flex-1 overflow-hidden bg-background"
+        tabIndex={-1}
+        className="relative min-h-0 flex-1 overflow-hidden bg-background outline-none"
         onKeyDown={handlePaneKeyDown}
         data-orchestration-pane=""
       >
@@ -393,14 +398,15 @@ function OrchestrationCanvasInner({
             </ReactFlow>
           </OrchestrationFoldContext.Provider>
         ) : null}
-        {selectedNodeId !== null && drawer ? (
+        {showDrawerHost && drawer ? (
           <div
+            ref={drawerHostRef}
             className="orchestration-drawer-host absolute inset-y-0 right-0 z-10"
             style={{
               width: paneSize ? drawerObstruction(drawer.width, paneSize.width) : drawer.width
             }}
           >
-            {drawer.content}
+            {drawerContent}
           </div>
         ) : null}
       </div>

@@ -105,7 +105,7 @@ export const CHAT_TREE_FIXTURE_CHATS: BotChatTreeChat[] = [
         key: 'worker:r1',
         dispatchId: 'r1',
         title: 'Review round 1',
-        state: 'failed',
+        state: 'done',
         agent: 'antigravity',
         model: 'carbon',
         phase: 'review',

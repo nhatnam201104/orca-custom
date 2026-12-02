@@ -31251,6 +31251,7 @@
       "drawer": {
         "close": "Close",
         "questionPending": "This worker is waiting for your answer.",
+        "chatWaiting": "This chat is waiting for you",
         "agent": "Agent",
         "phase": "Phase",
         "assignedBy": "Assigned by",

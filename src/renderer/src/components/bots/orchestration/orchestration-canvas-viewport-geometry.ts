@@ -44,7 +44,7 @@ const SUB_NODE_LABEL_HALF_WIDTH = 55
 const SUB_NODE_BOTTOM_HEIGHT = 24
 const PAD_X = 28
 const PAD_Y = 20
-const CONTROLS_GAP = 4
+const CONTROLS_GAP = 10
 
 export function expandRect(
   current: OrchestrationViewportRect | null,
@@ -217,6 +217,10 @@ function controlsZone(paneHeight: number): { left: number; right: number; top: n
     right: ORCHESTRATION_CONTROLS_INSET.left + ORCHESTRATION_CONTROLS_INSET.width + CONTROLS_GAP,
     top: paneHeight - controlsReservedHeight() - CONTROLS_GAP
   }
+}
+
+export function controlsReservedWidth(): number {
+  return ORCHESTRATION_CONTROLS_INSET.left + ORCHESTRATION_CONTROLS_INSET.width + CONTROLS_GAP
 }
 
 export function controlsReservedHeight(): number {

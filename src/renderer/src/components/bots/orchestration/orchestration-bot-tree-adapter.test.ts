@@ -237,6 +237,19 @@ describe('chatTreeWorkerForNode', () => {
 })
 
 describe('chatTreeWorkerAttempts', () => {
+  it('names a retry or a follow-up as one when the attempt before it paged out of the tree', () => {
+    const lone = chat([
+      worker({ key: 'worker:d2', dispatchId: 'd2', followUpOf: 'paged-out' }),
+      worker({ key: 'worker:d3', dispatchId: 'd3', retryOf: 'paged-out' })
+    ])
+
+    expect(chatTreeWorkerAttempts(lone.running).map((attempt) => attempt.relation)).toEqual([
+      'follow-up',
+      'retry'
+    ])
+    expect(chatTreeWorkerAttempts([worker()]).map((attempt) => attempt.relation)).toEqual(['start'])
+  })
+
   it("carries each attempt's own times and never dates a settle the host left undated", () => {
     expect(
       chatTreeWorkerAttempts([

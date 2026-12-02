@@ -130,13 +130,38 @@ export function chatTreeWorkerAttempts(
   chain: readonly BotChatTreeWorker[]
 ): OrchestrationDrawerAttempt[] {
   return chain.map((worker, position) => ({
-    relation: position === 0 ? 'start' : worker.retryOf != null ? 'retry' : 'follow-up',
+    relation:
+      worker.retryOf != null
+        ? 'retry'
+        : worker.followUpOf != null
+          ? 'follow-up'
+          : position === 0
+            ? 'start'
+            : 'follow-up',
     state: mapChatWorkerState(worker.state),
     startedAt: worker.startedAt,
     settledAt: worker.settledUndated ? null : (worker.settledAt ?? null),
     lastActivityAt: worker.lastActivityAt,
     summary: worker.summary ?? null
   }))
+}
+
+function collectAttentionDeltas(
+  nodes: readonly OrchestrationGraphNode[],
+  needsYouChatIds: ReadonlySet<string>
+): Map<string, number> {
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
+  const attentionDeltaById = new Map<string, number>()
+  for (const chatId of needsYouChatIds) {
+    let cursor = nodeById.get(chatId)
+    const visited = new Set<string>()
+    while (cursor && !visited.has(cursor.id)) {
+      visited.add(cursor.id)
+      attentionDeltaById.set(cursor.id, (attentionDeltaById.get(cursor.id) ?? 0) + 1)
+      cursor = cursor.parentId !== null ? nodeById.get(cursor.parentId) : undefined
+    }
+  }
+  return attentionDeltaById
 }
 
 export function applyBotChatTreeLiveState(
@@ -153,24 +178,10 @@ export function applyBotChatTreeLiveState(
   if (needsYouChatIds.size === 0) {
     return graph
   }
-
-  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]))
-  const attentionDeltaById = new Map<string, number>()
-
-  for (const chatId of needsYouChatIds) {
-    let cursor = nodeById.get(chatId)
-    const visited = new Set<string>()
-    while (cursor && !visited.has(cursor.id)) {
-      visited.add(cursor.id)
-      attentionDeltaById.set(cursor.id, (attentionDeltaById.get(cursor.id) ?? 0) + 1)
-      cursor = cursor.parentId !== null ? nodeById.get(cursor.parentId) : undefined
-    }
-  }
-
+  const attentionDeltaById = collectAttentionDeltas(graph.nodes, needsYouChatIds)
   if (attentionDeltaById.size === 0) {
     return graph
   }
-
   return {
     edges: graph.edges,
     nodes: graph.nodes.map((node) => {

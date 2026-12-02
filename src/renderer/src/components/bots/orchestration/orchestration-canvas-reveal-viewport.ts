@@ -5,14 +5,17 @@ import {
 import type { OrchestrationLayoutResult } from '../../../../../shared/bots/orchestration-graph-layout'
 import { OWNER_NODE_ID } from '../../../../../shared/bots/orchestration-graph-types'
 import {
+  behindControls,
   centerRect,
   computeLayoutContentBounds,
   computeNodeVisualRect,
+  controlsReservedHeight,
   drawerObstruction,
   ORCHESTRATION_LEGIBLE_MIN_ZOOM,
   rectWithin,
   safeRect,
   screenRect,
+  type OrchestrationSafeRect,
   type OrchestrationViewportRect,
   type OrchestrationViewportTarget
 } from './orchestration-canvas-viewport-geometry'
@@ -47,6 +50,50 @@ function collectSubtreeIds(layout: OrchestrationLayoutResult, nodeId: string): S
   return ids
 }
 
+function panRectIntoSafe(
+  onScreen: OrchestrationViewportRect,
+  currentViewport: OrchestrationViewportTarget,
+  safe: OrchestrationSafeRect
+): OrchestrationViewportTarget {
+  let nextX = currentViewport.x
+  let nextY = currentViewport.y
+  if (onScreen.x < safe.left) {
+    nextX += safe.left - onScreen.x
+  } else if (onScreen.x + onScreen.width > safe.right) {
+    nextX -= onScreen.x + onScreen.width - safe.right
+  }
+  if (onScreen.y < safe.top) {
+    nextY += safe.top - onScreen.y
+  } else if (onScreen.y + onScreen.height > safe.bottom) {
+    nextY -= onScreen.y + onScreen.height - safe.bottom
+  }
+  return { x: nextX, y: nextY, zoom: currentViewport.zoom }
+}
+
+function revealBoundsInSafe(
+  bounds: OrchestrationViewportRect,
+  anchor: OrchestrationViewportRect | null,
+  currentViewport: OrchestrationViewportTarget,
+  safe: OrchestrationSafeRect
+): OrchestrationViewportTarget {
+  const availW = Math.max(1, safe.right - safe.left)
+  const availH = Math.max(1, safe.bottom - safe.top)
+  const onScreen = screenRect(bounds, currentViewport)
+  if (onScreen.width <= availW && onScreen.height <= availH) {
+    return panRectIntoSafe(onScreen, currentViewport, safe)
+  }
+  const { zoom } = currentViewport
+  const fit = Math.min(availW / bounds.width, availH / bounds.height)
+  const floor = Math.min(zoom, ORCHESTRATION_LEGIBLE_MIN_ZOOM)
+  const nextZoom = fit >= floor ? Math.min(zoom, fit) : zoom
+  const target =
+    bounds.width * nextZoom <= availW && bounds.height * nextZoom <= availH
+      ? bounds
+      : (anchor ?? bounds)
+  const centered = centerRect(target, nextZoom, safe)
+  return { x: centered.x, y: centered.y, zoom: nextZoom }
+}
+
 function revealBounds({
   bounds,
   anchor,
@@ -69,39 +116,28 @@ function revealBounds({
   ) {
     return null
   }
-  const availW = Math.max(1, safe.right - safe.left)
-  const availH = Math.max(1, safe.bottom - safe.top)
-  const { x: vx, y: vy, zoom } = currentViewport
-  if (rectWithin(screenRect(bounds, currentViewport), safe)) {
+  const checkTarget = anchor ?? bounds
+  if (
+    rectWithin(screenRect(bounds, currentViewport), safe) &&
+    !behindControls(screenRect(checkTarget, currentViewport), paneHeight)
+  ) {
     return null
   }
-
-  const onScreen = screenRect(bounds, currentViewport)
-  if (onScreen.width <= availW && onScreen.height <= availH) {
-    let nextX = vx
-    let nextY = vy
-    if (onScreen.x < safe.left) {
-      nextX += safe.left - onScreen.x
-    } else if (onScreen.x + onScreen.width > safe.right) {
-      nextX -= onScreen.x + onScreen.width - safe.right
-    }
-    if (onScreen.y < safe.top) {
-      nextY += safe.top - onScreen.y
-    } else if (onScreen.y + onScreen.height > safe.bottom) {
-      nextY -= onScreen.y + onScreen.height - safe.bottom
-    }
-    return { x: nextX, y: nextY, zoom }
+  const candidate = revealBoundsInSafe(bounds, anchor ?? null, currentViewport, safe)
+  const availW = Math.max(1, safe.right - safe.left)
+  const availH = Math.max(1, safe.bottom - safe.top)
+  const checkRect =
+    bounds.width * candidate.zoom <= availW && bounds.height * candidate.zoom <= availH
+      ? bounds
+      : checkTarget
+  if (!behindControls(screenRect(checkRect, candidate), paneHeight)) {
+    return candidate
   }
-
-  const fit = Math.min(availW / bounds.width, availH / bounds.height)
-  const floor = Math.min(zoom, ORCHESTRATION_LEGIBLE_MIN_ZOOM)
-  const nextZoom = fit >= floor ? Math.min(zoom, fit) : zoom
-  if (bounds.width * nextZoom <= availW && bounds.height * nextZoom <= availH) {
-    const centered = centerRect(bounds, nextZoom, safe)
-    return { x: centered.x, y: centered.y, zoom: nextZoom }
+  const clearedSafe = safeRect(paneWidth, paneHeight, obstructedRight, controlsReservedHeight())
+  if (clearedSafe.bottom - clearedSafe.top < ORCHESTRATION_NODE_HEIGHT) {
+    return candidate
   }
-  const centered = centerRect(anchor ?? bounds, nextZoom, safe)
-  return { x: centered.x, y: centered.y, zoom: nextZoom }
+  return revealBoundsInSafe(bounds, anchor ?? null, currentViewport, clearedSafe)
 }
 
 export function computeUnfoldRevealViewport({

@@ -173,6 +173,7 @@ function FoldButton({
       className="orchestration-fold-btn nodrag nopan"
       title={title}
       aria-label={title}
+      aria-expanded={!collapsed}
       onClick={(event) => {
         event.stopPropagation()
         toggleFold(nodeId)

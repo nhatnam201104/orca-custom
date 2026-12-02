@@ -1,0 +1,263 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type * as XyFlow from '@xyflow/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { chatNodeId, dispatchNodeId } from '../../../../../shared/bots/orchestration-graph-model'
+import { makeTestBot } from '../../../../../shared/bots/bot.test-fixture'
+import { FIXED_NOW } from './orchestration-canvas-fixtures'
+import {
+  CHAT_TREE_BOT,
+  CHAT_TREE_FIXTURE_CHATS,
+  CHAT_TREE_FIXTURE_GRAPH
+} from './orchestration-bot-chat-tree-fixtures'
+import { buildBotChatTreeOrchestrationGraph } from './orchestration-canvas-presentation'
+import {
+  installOrchestrationTestWindow,
+  resetOrchestrationTestPane,
+  resizeOrchestrationTestPane
+} from './orchestration-canvas-test-window.test-support'
+import { BotOrchestrationCanvas } from './BotOrchestrationCanvas'
+
+const { setViewportSpy, getViewportSpy, stopWorkerSpy } = vi.hoisted(() => ({
+  setViewportSpy: vi.fn(),
+  getViewportSpy: vi.fn<() => { x: number; y: number; zoom: number } | null>(() => null),
+  stopWorkerSpy: vi.fn<(dispatchId: string) => Promise<void>>(() => Promise.resolve())
+}))
+
+vi.mock('@xyflow/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof XyFlow>()
+  return {
+    ...actual,
+    useReactFlow: () => {
+      const flow = actual.useReactFlow()
+      return {
+        ...flow,
+        getViewport: () => getViewportSpy() ?? flow.getViewport(),
+        setViewport: setViewportSpy
+      }
+    }
+  }
+})
+
+vi.mock('@/lib/stop-orchestration-worker', () => ({
+  stopOrchestrationWorker: (dispatchId: string) => stopWorkerSpy(dispatchId)
+}))
+
+beforeAll(() => {
+  installOrchestrationTestWindow()
+})
+
+afterEach(() => {
+  cleanup()
+  resetOrchestrationTestPane()
+  setViewportSpy.mockReset()
+  getViewportSpy.mockReset()
+  stopWorkerSpy.mockReset()
+  stopWorkerSpy.mockImplementation(() => Promise.resolve())
+})
+
+const BOT = makeTestBot({
+  id: CHAT_TREE_BOT.id,
+  name: CHAT_TREE_BOT.name,
+  agent: CHAT_TREE_BOT.agent
+})
+
+function clickNode(container: HTMLElement, nodeId: string): HTMLElement {
+  const el = container.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`)
+  if (!el) {
+    throw new Error(`Missing node ${nodeId}`)
+  }
+  fireEvent.click(el)
+  return el
+}
+
+describe('BotOrchestrationCanvas', () => {
+  it('models fixture reviewer r1 as state done with reviewVerdict fail so superseded c2 is completed', () => {
+    const c2Chat = CHAT_TREE_FIXTURE_CHATS.find((chat) => chat.chatId === 'c2')
+    const r1 = c2Chat?.finished.find((worker) => worker.dispatchId === 'r1')
+    expect(r1?.state).toBe('done')
+    expect(r1?.reviewVerdict).toBe('fail')
+
+    const c2Node = CHAT_TREE_FIXTURE_GRAPH.nodes.find((node) => node.id === chatNodeId('c2'))
+    expect(c2Node?.status).toBe('completed')
+    expect(c2Node?.aggregates.attention).toBe(0)
+  })
+
+  it('clears selection and unmounts the drawer host when the selected row disappears from live chats', async () => {
+    const view = render(
+      <BotOrchestrationCanvas
+        bot={BOT}
+        graph={CHAT_TREE_FIXTURE_GRAPH}
+        chats={CHAT_TREE_FIXTURE_CHATS}
+        now={FIXED_NOW}
+      />
+    )
+    clickNode(view.container, dispatchNodeId('u1'))
+    expect(view.container.querySelector('.orchestration-drawer-host')).not.toBeNull()
+    const closeButton = view.getByRole('button', { name: 'Close' })
+    closeButton.focus()
+    expect(document.activeElement).toBe(closeButton)
+
+    const withoutU1 = CHAT_TREE_FIXTURE_CHATS.map((chat) => ({
+      ...chat,
+      running: chat.running.filter((worker) => worker.dispatchId !== 'u1')
+    }))
+    const nextGraph = buildBotChatTreeOrchestrationGraph(CHAT_TREE_BOT, withoutU1)
+    view.rerender(
+      <BotOrchestrationCanvas bot={BOT} graph={nextGraph} chats={withoutU1} now={FIXED_NOW} />
+    )
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+    expect(view.container.querySelector('.orchestration-drawer')).toBeNull()
+    expect(document.activeElement).toBe(view.container.querySelector('[data-orchestration-pane]'))
+
+    view.rerender(
+      <BotOrchestrationCanvas
+        bot={BOT}
+        graph={CHAT_TREE_FIXTURE_GRAPH}
+        chats={CHAT_TREE_FIXTURE_CHATS}
+        now={FIXED_NOW}
+      />
+    )
+    expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+  })
+
+  it('returns focus to the selected node and restores a clipped owner viewport on Close and Escape', async () => {
+    resizeOrchestrationTestPane(1066, 688)
+    getViewportSpy.mockReturnValue({ x: -80, y: 20, zoom: 1 })
+    const view = render(
+      <BotOrchestrationCanvas
+        bot={BOT}
+        graph={CHAT_TREE_FIXTURE_GRAPH}
+        chats={CHAT_TREE_FIXTURE_CHATS}
+        now={FIXED_NOW}
+      />
+    )
+    const u1Id = dispatchNodeId('u1')
+    clickNode(view.container, u1Id)
+    setViewportSpy.mockClear()
+
+    fireEvent.click(view.getByRole('button', { name: 'Close' }))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+    const u1Wrapper = view.container.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${u1Id}"]`
+    )
+    expect(document.activeElement).toBe(u1Wrapper)
+    expect(setViewportSpy).toHaveBeenCalled()
+
+    clickNode(view.container, u1Id)
+    setViewportSpy.mockClear()
+    const heading = view.container.querySelector<HTMLElement>('.orchestration-drawer h3')
+    expect(heading).not.toBeNull()
+    if (heading) {
+      fireEvent.keyDown(heading, { key: 'Escape' })
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+    expect(document.activeElement).toBe(u1Wrapper)
+    expect(setViewportSpy).toHaveBeenCalled()
+  })
+
+  it('returns focus to the selected node on Stop-confirm so Escape still dismisses, and scopes stopping per dispatchId', async () => {
+    let resolveStopU1: (() => void) | null = null
+    stopWorkerSpy.mockImplementation(
+      (dispatchId) =>
+        new Promise<void>((resolve) => {
+          if (dispatchId === 'u1') {
+            resolveStopU1 = resolve
+          } else {
+            resolve()
+          }
+        })
+    )
+
+    const view = render(
+      <BotOrchestrationCanvas
+        bot={BOT}
+        graph={CHAT_TREE_FIXTURE_GRAPH}
+        chats={CHAT_TREE_FIXTURE_CHATS}
+        now={FIXED_NOW}
+      />
+    )
+    const u1Id = dispatchNodeId('u1')
+    const u2Id = dispatchNodeId('u2')
+    clickNode(view.container, u1Id)
+
+    fireEvent.click(view.getByRole('button', { name: 'Stop' }))
+    fireEvent.click(view.getByRole('button', { name: 'Stop' }))
+
+    const u1Wrapper = view.container.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${u1Id}"]`
+    )
+    expect(document.activeElement).toBe(u1Wrapper)
+    expect((view.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(true)
+
+    clickNode(view.container, u2Id)
+    expect((view.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(false)
+
+    clickNode(view.container, u1Id)
+    expect((view.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.keyDown(u1Wrapper as HTMLElement, { key: 'Escape' })
+    expect(view.container.querySelector('.orchestration-drawer-host')).toBeNull()
+
+    await act(async () => {
+      resolveStopU1?.()
+      await Promise.resolve()
+    })
+  })
+
+  it('keeps focus off document.body when a worker settles while stop confirmation is open', async () => {
+    const view = render(
+      <BotOrchestrationCanvas
+        bot={BOT}
+        graph={CHAT_TREE_FIXTURE_GRAPH}
+        chats={CHAT_TREE_FIXTURE_CHATS}
+        now={FIXED_NOW}
+      />
+    )
+    const u1Id = dispatchNodeId('u1')
+    clickNode(view.container, u1Id)
+    const stopBtn = view.getByRole('button', { name: 'Stop' })
+    fireEvent.click(stopBtn)
+    const cancelBtn = view.getByRole('button', { name: 'Cancel' })
+    cancelBtn.focus()
+    expect(document.activeElement).toBe(cancelBtn)
+
+    const settledChats = CHAT_TREE_FIXTURE_CHATS.map((chat) =>
+      chat.chatId === 'c3'
+        ? {
+            ...chat,
+            running: chat.running.filter((worker) => worker.dispatchId !== 'u1'),
+            finished: [
+              ...chat.finished,
+              ...chat.running
+                .filter((worker) => worker.dispatchId === 'u1')
+                .map((worker) => ({ ...worker, state: 'done' as const, settledAt: FIXED_NOW }))
+            ]
+          }
+        : chat
+    )
+    const settledGraph = buildBotChatTreeOrchestrationGraph(CHAT_TREE_BOT, settledChats)
+    view.rerender(
+      <BotOrchestrationCanvas bot={BOT} graph={settledGraph} chats={settledChats} now={FIXED_NOW} />
+    )
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const u1Wrapper = view.container.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${u1Id}"]`
+    )
+    expect(document.activeElement).toBe(u1Wrapper)
+  })
+})
