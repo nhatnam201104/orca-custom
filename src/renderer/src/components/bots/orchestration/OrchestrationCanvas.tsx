@@ -37,7 +37,7 @@ import {
 } from './orchestration-canvas-viewport'
 import { useOrchestrationPaneSize } from './orchestration-canvas-pane-size'
 import {
-  computeNodesRevealViewport,
+  computeSelectionRevealViewport,
   computeUnfoldRevealViewport
 } from './orchestration-canvas-reveal-viewport'
 import {
@@ -194,18 +194,18 @@ function OrchestrationCanvasInner({
       }
       onSelectNode?.(nextId)
       const pane = paneElement()
-      if (nextId === null || !pane || pane.clientWidth <= 0 || pane.clientHeight <= 0) {
+      if (!pane || pane.clientWidth <= 0 || pane.clientHeight <= 0) {
         return
       }
       revealNodes(
-        computeNodesRevealViewport({
-          nodeIds: [nextId],
+        computeSelectionRevealViewport({
+          nodeId: nextId,
+          drawerWidth,
           layout,
           botSubCounts,
           currentViewport: getViewport(),
           paneWidth: pane.clientWidth,
-          paneHeight: pane.clientHeight,
-          obstructedRight: drawerObstruction(drawerWidth, pane.clientWidth)
+          paneHeight: pane.clientHeight
         })
       )
     },

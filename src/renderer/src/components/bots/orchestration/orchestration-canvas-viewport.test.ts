@@ -23,6 +23,7 @@ import {
 } from './orchestration-canvas-viewport'
 import {
   computeNodesRevealViewport,
+  computeSelectionRevealViewport,
   computeUnfoldRevealViewport
 } from './orchestration-canvas-reveal-viewport'
 import {
@@ -535,6 +536,87 @@ describe('computeNodesRevealViewport', () => {
         obstructedRight: 340
       })
     ).toBeNull()
+  })
+})
+
+describe('computeSelectionRevealViewport', () => {
+  const layout = layoutOrchestrationGraph(V3_GRAPH, {
+    collapsedIds: getDefaultCollapsedNodeIds(V3_GRAPH)
+  })
+  const base = {
+    layout,
+    botSubCounts: NO_SUBS,
+    paneWidth: 1066,
+    paneHeight: 688
+  }
+
+  it('brings the owner back once the selection clears over a clipped owner, and stays put while it shows', () => {
+    const current = { x: -60, y: 20, zoom: 1 }
+    expect(onScreen(layout, current, OWNER_NODE_ID).left).toBeLessThan(0)
+    const shown = { x: 80, y: -160, zoom: 1 }
+
+    const revealed = computeSelectionRevealViewport({
+      ...base,
+      nodeId: null,
+      drawerWidth: ORCHESTRATION_DRAWER_WIDTH,
+      currentViewport: current
+    })
+
+    expect(revealed?.zoom).toBe(1)
+    if (revealed) {
+      expectInside(onScreen(layout, revealed, OWNER_NODE_ID), base.paneWidth, base.paneHeight)
+    }
+    expect(
+      computeSelectionRevealViewport({
+        ...base,
+        nodeId: null,
+        drawerWidth: ORCHESTRATION_DRAWER_WIDTH,
+        currentViewport: shown
+      })
+    ).toBeNull()
+    expect(
+      computeSelectionRevealViewport({
+        ...base,
+        nodeId: null,
+        drawerWidth: 0,
+        currentViewport: current
+      })
+    ).toBeNull()
+  })
+
+  it('pans a selected node out from under the drawer without zooming, and nowhere once it is in view', () => {
+    const current = { x: 120, y: 20, zoom: 1 }
+    const underDrawer = onScreen(layout, current, dispatchNodeId('u2'))
+    expect(underDrawer.left).toBeGreaterThan(base.paneWidth - ORCHESTRATION_DRAWER_WIDTH)
+
+    const revealed = computeSelectionRevealViewport({
+      ...base,
+      nodeId: dispatchNodeId('u2'),
+      drawerWidth: ORCHESTRATION_DRAWER_WIDTH,
+      currentViewport: current
+    })
+
+    expect(revealed).not.toBeNull()
+    if (!revealed) {
+      return
+    }
+    expect(revealed.zoom).toBe(1)
+    expectInside(
+      onScreen(layout, revealed, dispatchNodeId('u2')),
+      base.paneWidth,
+      base.paneHeight,
+      base.paneWidth - ORCHESTRATION_DRAWER_WIDTH
+    )
+    for (const drawerWidth of [0, ORCHESTRATION_DRAWER_WIDTH]) {
+      expect(
+        computeSelectionRevealViewport({
+          ...base,
+          nodeId: dispatchNodeId('u2'),
+          drawerWidth,
+          currentViewport: revealed
+        })
+      ).toBeNull()
+    }
   })
 })
 

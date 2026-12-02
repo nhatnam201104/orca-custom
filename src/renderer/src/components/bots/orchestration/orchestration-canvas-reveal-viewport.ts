@@ -3,10 +3,12 @@ import {
   ORCHESTRATION_NODE_WIDTH
 } from '../../../../../shared/bots/orchestration-graph-layout'
 import type { OrchestrationLayoutResult } from '../../../../../shared/bots/orchestration-graph-layout'
+import { OWNER_NODE_ID } from '../../../../../shared/bots/orchestration-graph-types'
 import {
   centerRect,
   computeLayoutContentBounds,
   computeNodeVisualRect,
+  drawerObstruction,
   ORCHESTRATION_LEGIBLE_MIN_ZOOM,
   rectWithin,
   safeRect,
@@ -14,8 +16,6 @@ import {
   type OrchestrationViewportRect,
   type OrchestrationViewportTarget
 } from './orchestration-canvas-viewport-geometry'
-
-export type { OrchestrationViewportTarget } from './orchestration-canvas-viewport-geometry'
 
 function collectSubtreeIds(layout: OrchestrationLayoutResult, nodeId: string): Set<string> {
   const childrenByParent = new Map<string, string[]>()
@@ -170,5 +170,35 @@ export function computeNodesRevealViewport({
     paneWidth,
     paneHeight,
     obstructedRight
+  })
+}
+
+export function computeSelectionRevealViewport({
+  nodeId,
+  drawerWidth,
+  layout,
+  botSubCounts,
+  currentViewport,
+  paneWidth,
+  paneHeight
+}: {
+  nodeId: string | null
+  drawerWidth: number
+  layout: OrchestrationLayoutResult
+  botSubCounts: ReadonlyMap<string, number>
+  currentViewport: OrchestrationViewportTarget
+  paneWidth: number
+  paneHeight: number
+}): OrchestrationViewportTarget | null {
+  const view = { layout, botSubCounts, currentViewport, paneWidth, paneHeight }
+  if (nodeId === null) {
+    return drawerWidth > 0
+      ? computeNodesRevealViewport({ ...view, nodeIds: [OWNER_NODE_ID] })
+      : null
+  }
+  return computeNodesRevealViewport({
+    ...view,
+    nodeIds: [nodeId],
+    obstructedRight: drawerObstruction(drawerWidth, paneWidth)
   })
 }
