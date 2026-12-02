@@ -88,6 +88,17 @@ function fitZoom(rect: OrchestrationViewportRect, availW: number, availH: number
   return Math.min(availW / rect.width, availH / rect.height)
 }
 
+function activeFrameZoom(fitShould: number, fitMust: number, readable: boolean): number {
+  const floor = readable ? ORCHESTRATION_READABLE_MIN_ZOOM : ORCHESTRATION_LEGIBLE_MIN_ZOOM
+  if (fitShould >= floor) {
+    return Math.min(1, fitShould)
+  }
+  if (readable) {
+    return fitMust >= floor ? floor : Math.max(ORCHESTRATION_LEGIBLE_MIN_ZOOM, fitMust)
+  }
+  return Math.max(ORCHESTRATION_LEGIBLE_MIN_ZOOM, Math.min(1, fitMust))
+}
+
 export function computeInitialOrchestrationViewport({
   layout,
   botSubCounts,
@@ -168,12 +179,7 @@ export function computeInitialOrchestrationViewport({
       }
       const fitShould = fitZoom(target, availW, availH)
       const fitMust = fitZoom(mustBounds, availW, availH)
-      zoom =
-        fitShould >= ORCHESTRATION_LEGIBLE_MIN_ZOOM
-          ? Math.min(1, fitShould)
-          : fitMust >= ORCHESTRATION_LEGIBLE_MIN_ZOOM
-            ? Math.min(1, fitMust)
-            : ORCHESTRATION_LEGIBLE_MIN_ZOOM
+      zoom = activeFrameZoom(fitShould, fitMust, !bigGraph)
     }
     if (mustBounds.width * zoom > availW || mustBounds.height * zoom > availH) {
       return bestWindow(mustSee, zoom, safe, paneHeight)

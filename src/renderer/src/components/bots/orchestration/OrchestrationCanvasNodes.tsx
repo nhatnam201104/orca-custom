@@ -243,11 +243,11 @@ export function OrchestrationFlowNode({
             >
               {displayTitle}
             </div>
-            <div className="truncate text-2xs text-muted-foreground" title={botSubtitle}>
+            <div className="truncate text-xs text-muted-foreground" title={botSubtitle}>
               {botSubtitle}
             </div>
           </div>
-          <span className="absolute top-1 right-1.5 text-3xs text-muted-foreground tabular-nums">
+          <span className="absolute top-0.5 right-1.5 text-xs text-muted-foreground tabular-nums">
             {childCount}
           </span>
           <FoldButton nodeId={node.id} childCount={childCount} collapsed={collapsed} />

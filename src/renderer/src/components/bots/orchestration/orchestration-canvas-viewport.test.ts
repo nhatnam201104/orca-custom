@@ -10,10 +10,12 @@ import {
 } from '../../../../../shared/bots/orchestration-graph-model'
 import {
   getDefaultCollapsedNodeIds,
+  isAttentionNodeStatus,
   layoutOrchestrationGraph,
   type OrchestrationLayoutResult
 } from '../../../../../shared/bots/orchestration-graph-layout'
 import { FIXED_NOW, OVERVIEW_300_GRAPH, V3_GRAPH } from './orchestration-canvas-fixtures'
+import { CHAT_TREE_BOT, CHAT_TREE_FIXTURE_GRAPH } from './orchestration-bot-chat-tree-fixtures'
 import {
   computeInitialOrchestrationViewport,
   drawerObstruction,
@@ -174,7 +176,7 @@ describe('computeInitialOrchestrationViewport', () => {
     }
   })
 
-  it('shows what runs together with the owner, zooming no further out than a legible 0.6', () => {
+  it('stays at the readable zoom and keeps the owner when a running worker sits too far away to show with it', () => {
     const graph = completedGraph(10)
     const running: OrchestrationGraph = {
       edges: graph.edges,
@@ -192,14 +194,43 @@ describe('computeInitialOrchestrationViewport', () => {
       paneHeight
     })
 
+    expect(viewport?.zoom).toBeCloseTo(0.92, 5)
+    if (!viewport) {
+      return
+    }
+    expectInside(onScreen(layout, viewport, OWNER_NODE_ID), paneWidth, paneHeight)
+  })
+
+  it('opens a bot graph with running workers on its owner and every attention node, clear of the controls', () => {
+    const layout = layoutOrchestrationGraph(CHAT_TREE_FIXTURE_GRAPH, {
+      collapsedIds: getDefaultCollapsedNodeIds(CHAT_TREE_FIXTURE_GRAPH),
+      botSubCounts: new Map([[botNodeId(CHAT_TREE_BOT.id), 3]])
+    })
+    const paneWidth = 1066
+    const paneHeight = 688
+    const viewport = computeInitialOrchestrationViewport({
+      layout,
+      botSubCounts: new Map([[botNodeId(CHAT_TREE_BOT.id), 3]]),
+      paneWidth,
+      paneHeight
+    })
+
     expect(viewport).not.toBeNull()
     if (!viewport) {
       return
     }
     expect(viewport.zoom).toBeGreaterThanOrEqual(0.6)
     expect(viewport.zoom).toBeLessThanOrEqual(1)
-    expectInside(onScreen(layout, viewport, dispatchNodeId('w9')), paneWidth, paneHeight)
-    expectInside(onScreen(layout, viewport, OWNER_NODE_ID), paneWidth, paneHeight)
+    for (const nodeId of [
+      OWNER_NODE_ID,
+      dispatchNodeId('r1'),
+      dispatchNodeId('u2'),
+      dispatchNodeId('u3')
+    ]) {
+      const rect = onScreen(layout, viewport, nodeId)
+      expectInside(rect, paneWidth, paneHeight)
+      expectClearOfControls(rect, paneHeight)
+    }
   })
 
   it('stays legible and keeps the owner when what runs is too spread out to fit at 0.6', () => {
@@ -286,6 +317,32 @@ describe('computeInitialOrchestrationViewport', () => {
       paneWidth - ORCHESTRATION_DRAWER_WIDTH
     )
     expectInside(onScreen(layout, viewport, OWNER_NODE_ID), paneWidth, paneHeight)
+  })
+
+  it('opens a big graph as large as its owner and attention nodes allow', () => {
+    const collapsed = getDefaultCollapsedNodeIds(OVERVIEW_300_GRAPH)
+    const layout = layoutOrchestrationGraph(OVERVIEW_300_GRAPH, { collapsedIds: collapsed })
+    const paneWidth = 1066
+    const paneHeight = 688
+    const viewport = computeInitialOrchestrationViewport({
+      layout,
+      botSubCounts: NO_SUBS,
+      paneWidth,
+      paneHeight,
+      bigGraph: true
+    })
+
+    expect(viewport).not.toBeNull()
+    if (!viewport) {
+      return
+    }
+    expect(viewport.zoom).toBeGreaterThan(0.9)
+    expect(viewport.zoom).toBeLessThanOrEqual(1)
+    for (const node of layout.visibleNodes) {
+      if (node.id === OWNER_NODE_ID || isAttentionNodeStatus(node.status)) {
+        expectInside(onScreen(layout, viewport, node.id), paneWidth, paneHeight)
+      }
+    }
   })
 
   it('answers nothing for a pane that has no size yet', () => {
