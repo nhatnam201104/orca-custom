@@ -144,13 +144,13 @@ export function createMswApi({
     }
 
     const tools = Array.isArray(settings.tools)
-      ? settings.tools.map((tool) => ({ ...tool, params: { ...(tool.params ?? {}) } }))
+      ? settings.tools.map((tool) => ({ ...tool, params: { ...tool.params } }))
       : [{ name: 'terminal', params: {} }]
     const terminalTool = tools.find((t) => t.name === 'terminal' || t.name === 'TerminalTool')
     if (terminalTool) {
       terminalTool.params = {
         ...terminalTool.params,
-        env: { ...(terminalTool.params?.env ?? {}), ...terminalEnv }
+        env: { ...terminalTool.params?.env, ...terminalEnv }
       }
     } else {
       tools.push({ name: 'terminal', params: { env: { ...terminalEnv } } })
