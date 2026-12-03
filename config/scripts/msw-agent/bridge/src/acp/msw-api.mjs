@@ -32,12 +32,13 @@ export const ACCESS_MODES = Object.freeze({
 export function createMswApi({
   hubUrl = HUB_URL,
   readKey = () => readSessionApiKey(),
-  fetchImpl = fetch
+  fetchImpl = fetch,
+  log = () => {}
 } = {}) {
-  async function call(method, path, body) {
+  async function call(method, path, body, extraHeaders) {
     const res = await fetchImpl(`${hubUrl}${path}`, {
       method,
-      headers: { ...authHeaders(readKey()), 'Content-Type': 'application/json' },
+      headers: { ...authHeaders(readKey()), 'Content-Type': 'application/json', ...extraHeaders },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     })
@@ -59,13 +60,111 @@ export function createMswApi({
   const setConfig = (patch, conversationId) =>
     call('POST', '/api/msw/config', { ...patch, ...(conversationId ? { conversationId } : {}) })
   const conv = (id) => `/api/conversations/${encodeURIComponent(id)}`
+  const PLAINTEXT_SECRETS = Object.freeze({ 'X-Expose-Secrets': 'plaintext' })
+
+  /**
+   * Resolve the active OpenHands profile into concrete `agent_settings` so per-session
+   * terminal environment variables (Orca session identity & CLI routing) can be attached
+   * to the conversation's `terminal` tool without mutating the shared MSW engine.
+   * Returns null when the active profile cannot be materialized (caller falls back to profile id).
+   */
+  async function resolveAgentSettingsWithTerminalEnv({ agentProfiles, llmProfiles, terminalEnv }) {
+    const active = agentProfiles.profiles?.find((p) => p.id === agentProfiles.active_agent_profile_id)
+    if (!active?.name || (active.agent_kind && active.agent_kind !== 'openhands')) {
+      return null
+    }
+    const detail = await call('GET', `/api/agent-profiles/${encodeURIComponent(active.name)}`)
+    const profile = detail?.profile
+    if (!profile || (profile.agent_kind && profile.agent_kind !== 'openhands')) {
+      return null
+    }
+    const activeLlmProfile = llmProfiles?.active_profile || profile.llm_profile_ref || null
+    const draft = activeLlmProfile ? { ...profile, llm_profile_ref: activeLlmProfile } : profile
+    const materialized = await call(
+      'POST',
+      `/api/agent-profiles/${encodeURIComponent(active.name)}/materialize`,
+      { profile: draft }
+    )
+    if (!materialized?.valid || materialized?.resolved_settings?.agent_kind !== 'openhands') {
+      return null
+    }
+    const settings = structuredClone(materialized.resolved_settings)
+
+    // `/materialize` redacts secret fields; hydrate live LLM / MCP / critic secrets from the local server.
+    let rawSettingsPromise = null
+    const getRawSettings = () => (rawSettingsPromise ??= call('GET', '/api/settings', undefined, PLAINTEXT_SECRETS))
+
+    if (activeLlmProfile) {
+      const llmDetail = await call(
+        'GET',
+        `/api/profiles/${encodeURIComponent(activeLlmProfile)}`,
+        undefined,
+        PLAINTEXT_SECRETS
+      )
+      if (llmDetail?.config) {
+        settings.llm = llmDetail.config
+      }
+    } else {
+      const raw = await getRawSettings()
+      if (raw?.agent_settings?.llm) {
+        settings.llm = raw.agent_settings.llm
+      }
+    }
+
+    const mcpKeys = Object.keys(settings.mcp_config ?? {})
+    const needsCriticKey = Boolean(
+      settings.verification?.critic_enabled && settings.verification?.critic_api_key
+    )
+    if (mcpKeys.length > 0 || needsCriticKey) {
+      const raw = await getRawSettings()
+      const rawMcp = raw?.agent_settings?.mcp_config ?? {}
+      for (const key of mcpKeys) {
+        if (rawMcp[key]) {
+          settings.mcp_config[key] = rawMcp[key]
+        }
+      }
+      if (needsCriticKey && raw?.agent_settings?.verification?.critic_api_key) {
+        settings.verification.critic_api_key = raw.agent_settings.verification.critic_api_key
+      }
+    }
+
+    const metaLlmNames = Object.keys(settings.meta_profile_llms ?? {})
+    if (metaLlmNames.length > 0) {
+      const loaded = await Promise.all(
+        metaLlmNames.map(async (name) => [
+          name,
+          await call('GET', `/api/profiles/${encodeURIComponent(name)}`, undefined, PLAINTEXT_SECRETS)
+        ])
+      )
+      for (const [name, item] of loaded) {
+        if (item?.config) {
+          settings.meta_profile_llms[name] = item.config
+        }
+      }
+    }
+
+    const tools = Array.isArray(settings.tools)
+      ? settings.tools.map((tool) => ({ ...tool, params: { ...(tool.params ?? {}) } }))
+      : [{ name: 'terminal', params: {} }]
+    const terminalTool = tools.find((t) => t.name === 'terminal' || t.name === 'TerminalTool')
+    if (terminalTool) {
+      terminalTool.params = {
+        ...terminalTool.params,
+        env: { ...(terminalTool.params?.env ?? {}), ...terminalEnv }
+      }
+    } else {
+      tools.push({ name: 'terminal', params: { env: { ...terminalEnv } } })
+    }
+    settings.tools = tools
+    return settings
+  }
 
   return Object.freeze({
     /** Session key for the event socket's first-message auth (a function, so it never serializes). */
     sessionApiKey: () => readKey(),
 
     /** Create a conversation the way the MSW app does, minus its browser-only client tools and git worktree. */
-    async createConversation({ workingDir, mode }) {
+    async createConversation({ workingDir, mode, terminalEnv }) {
       const [agentProfiles, llmProfiles] = await Promise.all([
         call('GET', '/api/agent-profiles'),
         call('GET', '/api/profiles')
@@ -76,11 +175,28 @@ export function createMswApi({
         )
       }
       const access = ACCESS_MODES[mode] ?? ACCESS_MODES.ask
+      let agentSettings = null
+      if (terminalEnv && Object.keys(terminalEnv).length > 0) {
+        try {
+          agentSettings = await resolveAgentSettingsWithTerminalEnv({
+            agentProfiles,
+            llmProfiles,
+            terminalEnv
+          })
+        } catch (err) {
+          log(`could not attach session terminal env; falling back to agent_profile_id: ${err.message}`)
+        }
+      }
+      const agentSource = agentSettings
+        ? { agent_settings: agentSettings }
+        : {
+            agent_profile_id: agentProfiles.active_agent_profile_id,
+            ...(llmProfiles?.active_profile
+              ? { agent_launch_additions: { llm_profile_ref: llmProfiles.active_profile } }
+              : {})
+          }
       return call('POST', '/api/conversations', {
-        agent_profile_id: agentProfiles.active_agent_profile_id,
-        ...(llmProfiles?.active_profile
-          ? { agent_launch_additions: { llm_profile_ref: llmProfiles.active_profile } }
-          : {}),
+        ...agentSource,
         workspace: { working_dir: workingDir },
         confirmation_policy: access.policy,
         ...(access.securityAnalyzer ? { security_analyzer: access.securityAnalyzer } : {}),

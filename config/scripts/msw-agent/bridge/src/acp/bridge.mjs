@@ -13,6 +13,9 @@ import { EventStream } from './event-stream.mjs'
 import { promptToMswContent } from './event-mapper.mjs'
 import { runTurn } from './turn-runner.mjs'
 import { createFileSessionStore } from '../session-store.mjs'
+import { buildSessionTerminalEnv, defaultEnginePathDirs } from './session-env.mjs'
+
+export { buildSessionTerminalEnv }
 
 export const AUTH_METHOD_ID = 'msw-login'
 export const MODEL_CONFIG_ID = 'model'
@@ -153,17 +156,18 @@ export function createBridge({
   version,
   ensureEngine = defaultEnsureEngine,
   hasLoginToken = defaultHasLoginToken,
-  apiFactory = createMswApi,
+  apiFactory,
   streamFactory = (url, sessionApiKey) => new EventStream(url, { sessionApiKey }),
   sessionStore = createFileSessionStore(),
   log = (msg) => process.stderr.write(`[msw-acp] ${msg}\n`),
-  env = process.env
+  env = process.env,
+  enginePathDirs = defaultEnginePathDirs
 } = {}) {
   const sessions = new Map()
   let api = null
   let lastModels = null // last known model catalogue/status, so mode replies need no extra status call
   let lastModelsLive = false
-  const getApi = () => (api ??= apiFactory())
+  const getApi = () => (api ??= apiFactory ? apiFactory() : createMswApi({ log }))
 
   function session(id) {
     const s = sessions.get(id)
@@ -197,7 +201,14 @@ export function createBridge({
     if (!s.conversationId) {
       // Record the id first: if the stream fails below, a retry reuses this conversation
       // instead of leaving another empty one in the MSW app.
-      s.conversationId = (await getApi().createConversation({ workingDir: s.cwd, mode: s.mode })).id
+      const terminalEnv = buildSessionTerminalEnv(env, { extraPathDirs: enginePathDirs() })
+      s.conversationId = (
+        await getApi().createConversation({
+          workingDir: s.cwd,
+          mode: s.mode,
+          ...(terminalEnv ? { terminalEnv } : {})
+        })
+      ).id
       log(`session ${s.id} -> MSW conversation ${s.conversationId}`)
       remember(s)
     }

@@ -217,8 +217,11 @@ export function buildEngineEnv(
   const prepend = [install.binDir, install.nodeBinDir ?? install.nodeDir].filter(
     (dir) => dir && !present.has(norm(dir))
   )
-  // PORT would move the shared 28080 hub; ORCA_PROVIDER_TREE would let macOS orca-provider-exec tag-kill the detached supervisor.
-  const { PORT: _ignoredPort, ORCA_PROVIDER_TREE: _ignoredTree, ...rest } = baseEnv
+  // PORT would move the shared 28080 hub; ORCA_* vars belong to the chat that happened to start
+  // the shared engine (ORCA_PROVIDER_TREE would tag-kill it; session/bot ids would leak across chats).
+  const rest = Object.fromEntries(
+    Object.entries(baseEnv).filter(([key]) => key !== 'PORT' && !key.startsWith('ORCA_'))
+  )
   // Without a bundled runtime (Linux) MSW_PYTHON_RUNTIME stays unset so MSW falls back to uv.
   const pythonRuntime = baseEnv.MSW_PYTHON_RUNTIME || install.pythonRuntimeDir
   return {
