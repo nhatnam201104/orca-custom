@@ -201,7 +201,11 @@ export function resolveMswInstall({
  * bundled Python when there is one, services detached so they outlive the
  * launcher. Returns a new object.
  */
-export function buildEngineEnv(install, baseEnv = process.env, { platform = process.platform } = {}) {
+export function buildEngineEnv(
+  install,
+  baseEnv = process.env,
+  { platform = process.platform } = {}
+) {
   const pathKey = Object.keys(baseEnv).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
   const pathDelimiter = platform === 'win32' ? ';' : ':'
   const current = String(baseEnv[pathKey] ?? '')
@@ -213,7 +217,8 @@ export function buildEngineEnv(install, baseEnv = process.env, { platform = proc
   const prepend = [install.binDir, install.nodeBinDir ?? install.nodeDir].filter(
     (dir) => dir && !present.has(norm(dir))
   )
-  const { PORT: _ignoredPort, ...rest } = baseEnv // PORT would move the shared 28080 hub.
+  // PORT would move the shared 28080 hub; ORCA_PROVIDER_TREE would let macOS orca-provider-exec tag-kill the detached supervisor.
+  const { PORT: _ignoredPort, ORCA_PROVIDER_TREE: _ignoredTree, ...rest } = baseEnv
   // Without a bundled runtime (Linux) MSW_PYTHON_RUNTIME stays unset so MSW falls back to uv.
   const pythonRuntime = baseEnv.MSW_PYTHON_RUNTIME || install.pythonRuntimeDir
   return {

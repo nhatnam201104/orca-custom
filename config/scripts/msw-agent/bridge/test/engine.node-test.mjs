@@ -285,3 +285,33 @@ test('ensureEngine times out instead of waiting forever', async () => {
   }
   await assert.rejects(ensureEngine({ deps, timeoutMs: 5_000 }), /did not become ready within 5 s/)
 })
+
+test('ensureEngine waits for a live starting supervisor to reach running before attaching', async () => {
+  const { deps } = scenario({ probes: [HEALTHY] })
+  const phases = ['starting', 'starting', 'running']
+  let reads = 0
+  deps.readSupervisor = async () => ({ phase: phases[Math.min(reads++, phases.length - 1)] })
+  const result = await ensureEngine({ deps })
+  assert.equal(result.attached, true)
+  assert.equal(reads, 3)
+})
+
+test('ensureEngine attaches once a starting supervisor it waits on has died', async () => {
+  const { deps } = scenario({ probes: [HEALTHY] })
+  const states = [{ phase: 'starting' }, null]
+  let reads = 0
+  deps.readSupervisor = async () => states[Math.min(reads++, states.length - 1)]
+  assert.equal((await ensureEngine({ deps })).attached, true)
+  assert.equal(reads, 2)
+})
+
+test('ensureEngine does not wait forever on a supervisor stuck in starting', async () => {
+  let clock = 0
+  const { deps } = scenario({ probes: [HEALTHY] })
+  deps.readSupervisor = async () => ({ phase: 'starting' })
+  deps.now = () => clock
+  deps.sleep = async () => {
+    clock += 1_000
+  }
+  await assert.rejects(ensureEngine({ deps, timeoutMs: 5_000 }), /did not become ready within 5 s/)
+})

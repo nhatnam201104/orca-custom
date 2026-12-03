@@ -4,7 +4,7 @@
  * writes to stdout, so it is safe inside a JSON-RPC-over-stdio process.
  */
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { buildEngineEnv, hasLoginToken, resolveMswInstall } from './msw-install.mjs'
 import { EngineState, probeEngine } from './engine-client.mjs'
@@ -17,6 +17,12 @@ import {
   sleep
 } from './process-utils.mjs'
 import { stopLeftoverEngine } from './engine-teardown.mjs'
+import {
+  isSystemdUserAvailable,
+  launchSupervisorViaSystemd,
+  stopSystemdUnit,
+  systemdUnitOfPid
+} from './engine-systemd.mjs'
 import {
   acquireStartLock,
   clearOwnRuntimeRecord,
@@ -76,10 +82,12 @@ function logSize(file) {
 }
 
 /**
- * Start the supervisor through engine-launcher.mjs so it is not in this
- * process's tree (see the launcher for why). Resolves { pid, logOffset }.
+ * Start the supervisor outside this process's tree. Linux with a user systemd
+ * uses a transient service (escapes orca-provider-exec's subreaper, see
+ * engine-systemd.mjs); everything else, and any systemd failure, uses the
+ * double-fork in engine-launcher.mjs. Resolves { pid, logOffset }.
  */
-export function spawnSupervisor(install) {
+export async function spawnSupervisor(install, systemd = defaultSystemd) {
   if (!install.nodeExe) {
     throw new Error(
       `MSW Agent ${install.version} has no bundled Node.js runtime; cannot start the engine.`
@@ -89,11 +97,34 @@ export function spawnSupervisor(install) {
   mkdirSync(dirname(logFile), { recursive: true })
   rotateLog(logFile)
   const logOffset = logSize(logFile)
+  const env = buildEngineEnv(install, process.env)
+  if (await systemd.isAvailable()) {
+    try {
+      const { pid } = await systemd.launch({
+        nodeExe: install.nodeExe,
+        supervisorScript: SUPERVISOR_SCRIPT,
+        logFile,
+        env
+      })
+      return { pid, logOffset }
+    } catch (err) {
+      appendFileSync(logFile, `[msw-orca] systemd launch failed, using fallback: ${err.message}\n`)
+    }
+  }
+  return spawnViaLauncher(install, logFile, logOffset, env)
+}
+
+const defaultSystemd = {
+  isAvailable: () => isSystemdUserAvailable(),
+  launch: (opts) => launchSupervisorViaSystemd(opts)
+}
+
+function spawnViaLauncher(install, logFile, logOffset, env) {
   return new Promise((resolve, reject) => {
     const launcher = spawn(install.nodeExe, [LAUNCHER_SCRIPT, SUPERVISOR_SCRIPT, logFile], {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: buildEngineEnv(install, process.env)
+      env
     })
     let out = ''
     let err = ''
@@ -200,10 +231,12 @@ export async function ensureEngine({
       const probe = await deps.probe()
       if (probe.state === EngineState.HEALTHY) {
         if (!ours) {
-          return { ...base, attached: true, started: false }
-        }
-        // Ours: also wait for the gateway pin, which the supervisor marks with phase "running".
-        if ((await deps.readSupervisor())?.phase === 'running') {
+          // A live supervisor still booting (e.g. pinning the gateway) is not ready to serve chats.
+          if ((await deps.readSupervisor())?.phase !== 'starting') {
+            return { ...base, attached: true, started: false }
+          }
+        } else if ((await deps.readSupervisor())?.phase === 'running') {
+          // Ours: also waited for the gateway pin, which the supervisor marks with phase "running".
           return { ...base, attached: false, started: true }
         }
       }
@@ -311,11 +344,13 @@ export async function stopEngine({ force = false } = {}) {
   }
   let graceful = null
   if (supervisor) {
+    const unit = await systemdUnitOfPid(supervisor.pid)
     writeJsonAtomic(paths.stopRequest(), { pid: supervisor.pid, at: new Date().toISOString() })
     graceful = await waitForExit(supervisor.pid, GRACEFUL_STOP_TIMEOUT_MS)
     if (!graceful) {
       await killProcessTree(supervisor.pid)
     }
+    await stopSystemdUnit(unit) // reaps anything left in the service's cgroup
     clearOwnRuntimeRecord(supervisor.pid)
   }
   const leftovers = await stopLeftoverEngine({ install })
