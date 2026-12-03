@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -59,6 +61,18 @@ function readLine(stream: Readable): Promise<string> {
   })
 }
 
+function pidOf(value: unknown): number {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'pid' in value &&
+    typeof value.pid === 'number'
+  ) {
+    return value.pid
+  }
+  throw new Error('launch result has no numeric pid')
+}
+
 // The MSW engine supervisor must outlive orca-provider-exec's Linux subreaper teardown.
 describe.skipIf(!canRun)('msw engine systemd launch survives provider exec teardown', () => {
   let dir = ''
@@ -77,6 +91,8 @@ describe.skipIf(!canRun)('msw engine systemd launch survives provider exec teard
 
   it('keeps a systemd-launched child alive after the leader is torn down', async () => {
     dir = await mkdtemp(join(tmpdir(), 'msw-systemd-survival-'))
+    // Named up front so afterEach stops it even when the test dies before the launch reports back.
+    unit = `msw-orca-engine-test-${randomUUID()}.service`
     const binary = join(dir, 'orca-provider-exec')
     execFileSync('cc', ['-std=c11', '-O2', SOURCE, '-o', binary])
     const fakeSupervisor = join(dir, 'engine-supervisor.mjs')
@@ -91,7 +107,7 @@ const r = await launchSupervisorViaSystemd({
   supervisorScript: ${JSON.stringify(fakeSupervisor)},
   logFile: ${JSON.stringify(join(dir, 'supervisor.log'))},
   env: process.env
-})
+}, { unit: ${JSON.stringify(unit)} })
 writeFileSync(${JSON.stringify(join(dir, 'result.json'))}, JSON.stringify(r))
 setTimeout(() => {}, 60000)
 `
@@ -120,18 +136,16 @@ setTimeout(() => {}, 60000)
     await vi.waitFor(() => expect(existsSync(join(dir, 'result.json'))).toBe(true), {
       timeout: 20_000
     })
-    const result = JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8')) as {
-      pid: number
-      unit: string
-    }
-    unit = result.unit
-    expect(alive(result.pid)).toBe(true)
+    const parsed: unknown = JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8'))
+    const pid = pidOf(parsed)
+    expect(alive(pid)).toBe(true)
 
     const completion = readLine(owner)
+    const exited = once(exec, 'exit')
     owner.write('term\n')
-    await completion
-    await new Promise((done) => setTimeout(done, 1500))
+    expect(await completion).toBe('group-absent')
+    await exited
 
-    expect(alive(result.pid)).toBe(true)
+    expect(alive(pid)).toBe(true)
   })
 })

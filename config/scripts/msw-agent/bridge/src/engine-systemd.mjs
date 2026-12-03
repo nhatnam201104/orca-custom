@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto'
 
 const SYSTEMD_CMD_TIMEOUT_MS = 15_000
 const UNIT_PREFIX = 'msw-orca-engine-'
-const UNIT_FROM_CGROUP = new RegExp(`(${UNIT_PREFIX}[A-Za-z0-9_.-]+\\.service)`)
+const UNIT_FROM_CGROUP = new RegExp(`/(${UNIT_PREFIX}[A-Za-z0-9_.-]+\\.service)(?:/|$)`, 'm')
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 export const DISABLE_SYSTEMD_ENV = 'MSW_ENGINE_NO_SYSTEMD'
 
@@ -24,7 +24,12 @@ function run(command, args, { env, timeout = SYSTEMD_CMD_TIMEOUT_MS } = {}) {
       args,
       { encoding: 'utf8', timeout, env, windowsHide: true },
       (err, stdout, stderr) =>
-        resolve({ ok: !err, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })
+        resolve({
+          ok: !err,
+          stdout: String(stdout ?? ''),
+          stderr: String(stderr ?? '').trim() || (err ? err.message : ''),
+          timedOut: Boolean(err?.killed)
+        })
     )
   })
 }
@@ -38,7 +43,14 @@ export async function isSystemdUserAvailable({
   if (platform !== 'linux' || env[DISABLE_SYSTEMD_ENV] === '1') {
     return false
   }
-  return (await exec('systemctl', ['--user', 'show', '--property=Version', '--value'])).ok
+  return (await exec('systemctl', ['--user', 'show', '--property=Version', '--value'], { env })).ok
+}
+
+/** Env entries that can be handed to a child: a NUL cannot be exec'd and undefined/null would become NAME="". */
+function passableEnvEntries(env) {
+  return Object.entries(env).filter(
+    ([k, v]) => ENV_NAME.test(k) && v !== undefined && v !== null && !String(v).includes('\0')
+  )
 }
 
 /** Unique per launch, so a restart never collides with a unit that is still stopping. */
@@ -52,7 +64,7 @@ export function newUnitName() {
  * environment, so secrets stay out of `ps` and need no quoting.
  */
 export function buildSystemdRunArgs({ unit, nodeExe, supervisorScript, logFile, env }) {
-  const names = Object.keys(env).filter((k) => ENV_NAME.test(k) && !String(env[k]).includes('\0'))
+  const names = passableEnvEntries(env).map(([k]) => k)
   return [
     '--user',
     '--quiet',
@@ -62,6 +74,8 @@ export function buildSystemdRunArgs({ unit, nodeExe, supervisorScript, logFile, 
     '--description=MSW engine supervisor (Orca bridge)',
     `--property=StandardOutput=append:${logFile}`,
     `--property=StandardError=append:${logFile}`,
+    // Values imported into the user manager's environment must not leak into the engine.
+    '--property=UnsetEnvironment=PORT ORCA_PROVIDER_TREE',
     ...names.map((k) => `--setenv=${k}`),
     '--',
     nodeExe,
@@ -74,18 +88,24 @@ export async function launchSupervisorViaSystemd(
   { nodeExe, supervisorScript, logFile, env },
   { exec = run, unit = newUnitName() } = {}
 ) {
+  const childEnv = Object.fromEntries(passableEnvEntries(env))
   const started = await exec(
     'systemd-run',
     buildSystemdRunArgs({ unit, nodeExe, supervisorScript, logFile, env }),
-    { env: Object.fromEntries(Object.entries(env).filter(([, v]) => !String(v).includes('\0'))) }
+    { env: childEnv }
   )
   if (!started.ok) {
+    if (started.timedOut) {
+      await stopSystemdUnit(unit, { exec, env: childEnv }) // a queued unit could still start later
+    }
     throw new Error(`systemd-run failed: ${started.stderr.trim() || 'unknown error'}`)
   }
-  const shown = await exec('systemctl', ['--user', 'show', '--property=MainPID', '--value', unit])
+  const shown = await exec('systemctl', ['--user', 'show', '--property=MainPID', '--value', unit], {
+    env: childEnv
+  })
   const pid = Number(shown.stdout.trim())
   if (!shown.ok || !Number.isInteger(pid) || pid <= 0) {
-    await exec('systemctl', ['--user', 'stop', unit])
+    await stopSystemdUnit(unit, { exec, env: childEnv })
     throw new Error(`systemd started ${unit} but reported no main pid`)
   }
   return { pid, unit }
@@ -107,9 +127,9 @@ export async function systemdUnitOfPid(
 }
 
 /** Stops the unit's whole cgroup (supervisor and every engine service it spawned). */
-export async function stopSystemdUnit(unit, { exec = run } = {}) {
+export async function stopSystemdUnit(unit, { exec = run, env } = {}) {
   if (!unit) {
     return false
   }
-  return (await exec('systemctl', ['--user', 'stop', unit])).ok
+  return (await exec('systemctl', ['--user', 'stop', unit], { env })).ok
 }
