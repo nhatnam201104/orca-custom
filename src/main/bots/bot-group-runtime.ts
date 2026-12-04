@@ -30,6 +30,7 @@ import {
   sendBotGroupMessage,
   type SendBotGroupMessageOptions
 } from './bot-group-delivery'
+import { restoreBotGroup, type RestoreBotGroupInput } from './bot-group-restore'
 import { stopBotGroup } from './bot-group-stop'
 import { renameBotGroupThread } from './bot-group-thread-rename'
 import { pausedBotChatHoldsMail } from './bot-paused-mail'
@@ -196,6 +197,8 @@ export class BotGroupRuntime {
 
   create = (input: z.infer<typeof BotGroupCreate>) => createBotGroup(this, input).then(this.named)
   update = (input: z.infer<typeof BotGroupUpdate>) => updateBotGroup(this, input).then(this.named)
+  /** A group Cloud Sync restored, on fresh member sessions; see bot-group-restore. */
+  restore = (input: RestoreBotGroupInput) => restoreBotGroup(this, input)
   delete = (groupId: string) => deleteBotGroup(this, groupId)
   removeBot = (botId: string) => removeBotFromGroups(this, botId)
   send = (input: z.infer<typeof BotGroupSend>, options?: SendBotGroupMessageOptions) =>

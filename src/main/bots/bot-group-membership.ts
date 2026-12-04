@@ -287,7 +287,7 @@ function withFormerSessions(previous: BotGroup, next: BotGroup): BotGroup {
 }
 
 /** One background native session per bot; if any fails to start, the others close. */
-async function startMembers(
+export async function startMembers(
   groups: BotGroupRuntime,
   bots: readonly Bot[]
 ): Promise<BotGroupMember[]> {
@@ -309,7 +309,7 @@ async function startMembers(
   return members
 }
 
-async function closeSessions(
+export async function closeSessions(
   groups: BotGroupRuntime,
   sessions: readonly BotGroupMember[]
 ): Promise<void> {

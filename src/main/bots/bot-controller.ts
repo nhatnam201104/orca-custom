@@ -34,6 +34,7 @@ import {
   writeBotAvatarImage
 } from './bot-avatar-revision'
 import { makeBotsHome } from './bot-home-workspace'
+import { restoredBotRegistrar, restoredGroupHomes } from './bot-register-restored'
 import { newBotRecord } from './bot-new-record'
 import type { FolderWorkspace } from '../../shared/folder-workspaces/folder-workspace-types'
 
@@ -216,6 +217,12 @@ export class BotController {
       )
     )
   }
+
+  /** A bot whose home Cloud Sync restored, registered under its own id; never replaces a registered bot. */
+  readonly registerRestored = restoredBotRegistrar((work) => this.serialize(() => work(this.deps)))
+
+  /** A restored group's home: its synced `group-<slug>` folder when free, else a fresh one. */
+  readonly attachGroupHome = restoredGroupHomes((work) => this.serialize(() => work(this.deps)))
 
   /** A function reads the bot as saved, inside the queue, so a concurrent edit is not lost. */
   update(botId: string, edit: BotHostUpdates | ((bot: Bot) => BotHostUpdates)): Promise<Bot> {
