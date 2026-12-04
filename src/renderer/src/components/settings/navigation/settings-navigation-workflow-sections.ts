@@ -1,5 +1,6 @@
 import { getArtifactsSettingsSearchEntries } from '@/components/settings/artifacts/artifacts-settings-search'
 import { getAutomationsSettingsSearchEntries } from '@/components/settings/automations/automations-settings-search'
+import { getCloudSyncSettingsSearchEntries } from '@/components/settings/cloud-sync/cloud-sync-settings-search'
 import { getBrowserPaneCombinedSearchEntries } from '@/components/settings/browser/browser-pane-search'
 import { getCommitMessageAiPaneSearchEntries } from '@/components/settings/source-control/commit-message-ai-search'
 import { getFloatingWorkspaceSearchEntries } from '@/components/settings/floating-workspaces/floating-workspace-search'
@@ -15,6 +16,7 @@ import type { SettingsNavSection } from '@/components/settings/navigation/settin
 import {
   BookOpen,
   CalendarClock,
+  Cloud,
   Files,
   History,
   GitBranch,
@@ -89,6 +91,22 @@ export function buildWorkflowSettingsSections(
                 ]
               }
             ],
+            group: 'workflows' as const
+          }
+        ]
+      : []),
+    // Cloud Sync reads and writes this computer's files and keychain, so only desktop shows it.
+    ...(showDesktopOnlySettings
+      ? [
+          {
+            id: 'cloud-sync',
+            title: t('settings.cloudSync.title', 'Cloud Sync'),
+            description: t(
+              'settings.cloudSync.description',
+              'Back up and restore bots, their memory and your Claude skills, encrypted with your own key.'
+            ),
+            icon: Cloud,
+            searchEntries: getCloudSyncSettingsSearchEntries(),
             group: 'workflows' as const
           }
         ]

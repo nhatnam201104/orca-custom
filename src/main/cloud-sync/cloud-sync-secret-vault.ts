@@ -1,6 +1,7 @@
 // Cloud Sync secrets sealed only through Orca's SecretStore; refuses any plaintext/obfuscated fallback.
 import { readFile } from 'node:fs/promises'
 import { KEY_BYTES } from '../../shared/cloud-sync/cloud-sync-constants'
+import type { CloudSyncVaultStatus } from '../../shared/cloud-sync/cloud-sync-ipc-types'
 import { isPlainObject } from '../../shared/cloud-sync/cloud-sync-python-json'
 import { SecretVaultError } from '../../shared/cloud-sync/cloud-sync-types'
 import {
@@ -42,18 +43,7 @@ export const requireOsKeychain: SealingPolicy = (store) => {
   return sealing.kind === 'os-keychain' ? null : 'secrets would only be obfuscated with a host key'
 }
 
-export type CloudSyncVaultStatus = {
-  readonly hasRecoveryKey: boolean
-  readonly recoveryKeyFingerprint: string | null
-  readonly hasCredentials: boolean
-  readonly hasRefreshToken: boolean
-  readonly hasPassword: boolean
-  readonly sealing: SecretSealing
-  /** Null when new secrets can be stored; otherwise why the vault refuses writes. */
-  readonly writeRefusal: string | null
-  /** Set when stored secrets exist but could not be unsealed or parsed. */
-  readonly error: string | null
-}
+export type { CloudSyncVaultStatus }
 
 export type CloudSyncCredentials = {
   readonly refreshToken: string | null

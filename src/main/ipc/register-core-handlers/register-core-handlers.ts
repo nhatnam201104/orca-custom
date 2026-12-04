@@ -65,6 +65,7 @@ import {
 import { registerLazyRareIpcHandlers } from './lazy-rare-ipc-handlers'
 import { registerLazyAccountAndDiagnosticIpcHandlers } from './lazy-account-and-diagnostic-ipc-handlers'
 import { registerLazySecondaryIpcHandlers } from './lazy-secondary-ipc-handlers'
+import { registerLazyCloudSyncHandlers } from '../cloud-sync/lazy-cloud-sync-ipc'
 import { registerLazySetupIpcHandlers } from './lazy-setup-ipc-handlers'
 
 let registration: Promise<void> | null = null
@@ -115,6 +116,7 @@ export async function registerCoreHandlers(
     registerGitHubHandlers(store, stats, runtime)
     registerLazyGitLabHandlers(store)
     registerLazySecondaryIpcHandlers(store, stats, runtime)
+    registerLazyCloudSyncHandlers(runtime)
     registerLazyLinearHandlers()
     registerLazyJiraHandlers(store, commitMessageAgentEnv)
     if (crashReports) {

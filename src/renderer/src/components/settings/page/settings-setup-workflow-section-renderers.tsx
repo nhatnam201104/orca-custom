@@ -11,6 +11,7 @@ import { ServerOrcaAccountPane } from '../accounts/orca/ServerOrcaAccountPane'
 import { SettingsHostScopeUnavailableNotice } from '../host-scope/SettingsHostScopePicker'
 import { SettingsSetupGuidePane } from '../setup-guide/SettingsSetupGuidePane'
 import { ShareSkillsSettingsPane } from '../skills/sharing/ShareSkillsSettingsPane'
+import { CloudSyncSettingsPane } from '../cloud-sync/CloudSyncSettingsPane'
 import { SettingsSection } from '../section-layout/SettingsSection'
 import { translate } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
@@ -305,4 +306,27 @@ export function renderWorkspaceCleanupSettingsSection(
       ) : null}
     </SettingsSection>
   ) : null
+}
+
+export function renderCloudSyncSettingsSection(
+  context: SettingsRenderContext,
+  t: Translate = translate
+): React.JSX.Element | null {
+  const { navigation, view } = context
+  if (!navigation.navSections.some((section) => section.id === 'cloud-sync')) {
+    return null
+  }
+  return (
+    <SettingsSection
+      id="cloud-sync"
+      title={t('settings.cloudSync.title', 'Cloud Sync')}
+      description={t(
+        'settings.cloudSync.description',
+        'Back up and restore bots, their memory and your Claude skills, encrypted with your own key.'
+      )}
+      searchEntries={navigation.getSectionSearchEntries('cloud-sync')}
+    >
+      {view.isSectionMounted('cloud-sync') ? <CloudSyncSettingsPane /> : null}
+    </SettingsSection>
+  )
 }

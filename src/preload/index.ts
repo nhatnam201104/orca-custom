@@ -45,6 +45,7 @@ import { antigravityAccountsApi } from './api/agent-accounts/antigravity-account
 import { cliApi } from './api/cli-install/cli-bridge'
 import { orcaUninstallApi } from './api/orca-uninstall/orca-uninstall-bridge'
 import { codexConfigSyncApi } from './api/agent-accounts/codex-config-sync-bridge'
+import { cloudSyncApi } from './api/cloud-sync/cloud-sync-bridge'
 import { preflightApi } from './api/preflight/preflight-bridge'
 import { backgroundWorkerApi } from './api/diagnostics/background-worker-bridge'
 import { notificationsApi } from './api/notifications/notifications-bridge'
@@ -161,6 +162,7 @@ const api = {
   cli: cliApi,
   orcaUninstall: orcaUninstallApi,
   codexConfigSync: codexConfigSyncApi,
+  cloudSync: cloudSyncApi,
   preflight: preflightApi,
   backgroundWorker: backgroundWorkerApi,
   notifications: notificationsApi,

@@ -2283,6 +2283,177 @@
         "open": "Open {{file}}"
       },
       "unreadable": "Saved sign-in or key can’t be opened on this computer"
+    },
+    "cloudSync": {
+      "account": {
+        "description": "Your own Supabase project stores the encrypted files. The sign-in is kept in the OS keychain; the password is never saved.",
+        "email": "Email",
+        "keychainUnavailable": "The OS keychain is unavailable ({{reason}}), so Cloud Sync cannot store a sign-in or recovery key. Unlock gnome-keyring or KWallet (Linux) or the login keychain (macOS), then restart Orca.",
+        "password": "Password",
+        "publishableKey": "Publishable key",
+        "publishableKeyPlaceholder": "sb_publishable_…",
+        "saveConfig": "Save settings",
+        "signIn": "Sign in",
+        "signOut": "Sign out",
+        "title": "Supabase account",
+        "url": "Supabase URL",
+        "urlPlaceholder": "https://<project>.supabase.co"
+      },
+      "bots": {
+        "open": "Open Cloud Sync",
+        "restoreDescription": "Back up or restore bots, their memory and skills with Cloud Sync.",
+        "restoreEmpty": "No bots on this computer yet. Bring back your bots, their memory, groups and skills from your encrypted Cloud Sync backup.",
+        "restoreLabel": "Restore bots from Cloud Sync"
+      },
+      "description": "Back up and restore bots, their memory and your Claude skills, encrypted with your own key.",
+      "dismissError": "Dismiss",
+      "genericError": "Cloud Sync failed.",
+      "guide": {
+        "apply": "Apply it",
+        "description": "No bots are on this computer yet. Restore your bots, groups and skills in four steps; nothing on this computer is overwritten without a snapshot you can undo.",
+        "key": "Import your recovery key",
+        "preview": "Preview the restore",
+        "signIn": "Sign in to Supabase",
+        "title": "Set up this computer from Cloud Sync"
+      },
+      "key": {
+        "copied": "Copied",
+        "copy": "Copy key",
+        "description": "Encrypts every file before it leaves this computer. The server never sees it.",
+        "export": "Export key",
+        "fingerprint": "Fingerprint",
+        "generate": "Generate new key",
+        "hide": "Hide key",
+        "import": "Import key",
+        "importLabel": "Import a recovery key",
+        "importPlaceholder": "Paste the base64 key",
+        "lossWarning": "Losing your recovery key means permanent loss of encrypted cloud data. Save a copy in a safe place.",
+        "notConfigured": "Not configured",
+        "replace": "Replace key",
+        "replaceDescription": "Files already on the server stay encrypted with the current key and cannot be restored with the new one. Export the current key first if you may need them.",
+        "replaceTitle": "Replace the recovery key?",
+        "revealDescription": "Anyone with this key and your Supabase sign-in can read your synced files. Store it in a password manager, then hide it.",
+        "revealTitle": "Your recovery key",
+        "title": "Recovery key"
+      },
+      "keyword": {
+        "backup": "backup",
+        "bots": "bots",
+        "cloudSync": "cloud sync",
+        "encryption": "encryption",
+        "history": "history",
+        "pause": "pause",
+        "recoveryKey": "recovery key",
+        "restore": "restore",
+        "rollback": "rollback",
+        "signIn": "sign in",
+        "skills": "skills",
+        "supabase": "supabase",
+        "undo": "undo"
+      },
+      "loading": "Reading Cloud Sync status…",
+      "pause": {
+        "title": "Pause sync"
+      },
+      "push": {
+        "added": "Added",
+        "apply": "Apply push",
+        "confirmDelete": "Push and delete",
+        "confirmDeleteDescription": "{{count}} files that are not on this computer will be marked deleted on the server. Other computers stop restoring them.",
+        "confirmDeleteTitle": "Delete files on the server?",
+        "deleted": "Delete",
+        "preview": "Preview push",
+        "prune": "Also delete remote-only files on server",
+        "result": "Pushed: {{uploaded}} uploaded, {{deleted}} deleted, {{unchanged}} unchanged.",
+        "title": "Push: back up this computer",
+        "unchanged": "Unchanged",
+        "updated": "Updated"
+      },
+      "recovery": {
+        "description": "Undo a restore on this computer, or roll one synced file back on the server.",
+        "title": "Undo and history"
+      },
+      "restore": {
+        "apply": "Apply restore",
+        "differing": "Differing",
+        "differingList": "Differing — handled as chosen above",
+        "identical": "Identical",
+        "identicalList": "Identical — left alone",
+        "localOnly": "Local only",
+        "localOnlyList": "Local only — never touched",
+        "prefer": "When a file differs",
+        "preferLocal": "Keep local copy — save server copy as .remote-<time>",
+        "preferNewer": "Keep newer — save the other as .conflict",
+        "preferRemote": "Overwrite with server copy",
+        "preview": "Preview restore",
+        "remoteOnly": "Server only",
+        "remoteOnlyList": "Server only — will be written",
+        "title": "Restore: bring files to this computer"
+      },
+      "result": {
+        "applyChoices": "Apply choices",
+        "botConflict": "Bot “{{incoming}}” clashes with “{{existing}}”",
+        "conflictsTitle": "These already exist here. Nothing was overwritten; choose what to do with each.",
+        "groupConflict": "Group “{{incoming}}” clashes with “{{existing}}”",
+        "rename": "Rename incoming",
+        "sameId": "(same id)",
+        "sameName": "(same name)",
+        "skip": "Skip — keep local",
+        "skipped": "Skipped {{line}}",
+        "snapshot": "Undo snapshot: {{name}}",
+        "summary": "Restored {{files}} files; registered {{bots}} bots and {{groups}} groups."
+      },
+      "search": {
+        "accountDescription": "Sign in to the Supabase project that stores your encrypted bots and skills.",
+        "keyDescription": "Generate, import or export the key that encrypts your synced files.",
+        "pauseDescription": "Block every backup and restore until you resume.",
+        "snapshotsDescription": "Undo a restore from the snapshot taken before it.",
+        "transferDescription": "Preview and apply a backup to the server or a restore to this computer.",
+        "versionsDescription": "Roll a synced file back to an earlier version."
+      },
+      "snapshots": {
+        "confirmDescription": "The {{count}} files it touched go back to how they were before {{name}}; files it created are removed.",
+        "confirmTitle": "Undo this restore?",
+        "empty": "No snapshots yet. Each restore that writes files takes one first.",
+        "meta": "{{time}} · {{operation}} · {{count}} files",
+        "title": "Snapshots and undo",
+        "undo": "Undo",
+        "undoNamed": "Undo {{name}}",
+        "undone": "Undid {{name}}: {{restored}} files restored, {{removed}} removed."
+      },
+      "status": {
+        "connected": "Signed in",
+        "lastSync": "Last {{action}}: {{time}}",
+        "neverSynced": "No sync on this computer yet",
+        "noKey": "No recovery key",
+        "pause": "Pause sync",
+        "paused": "Paused",
+        "resume": "Resume sync",
+        "signedOut": "Not signed in"
+      },
+      "title": "Cloud Sync",
+      "transfer": {
+        "description": "Bots, their memory and skills, and your Claude skills, agents, rules and MCP servers. Nothing syncs until you apply a preview.",
+        "notReady": "Sign in and set up a recovery key to back up or restore.",
+        "paused": "Sync is paused. Resume it to back up or restore.",
+        "title": "Back up and restore"
+      },
+      "versions": {
+        "confirmDescription": "{{file}} v{{version}} becomes the current server copy. Restore on each computer to bring it down; newer versions stay in history.",
+        "confirmTitle": "Roll back to v{{version}}?",
+        "date": "Date",
+        "deleted": "Deleted",
+        "device": "Device",
+        "loadFiles": "Load synced files",
+        "loadHistory": "Load history",
+        "present": "Present",
+        "rollback": "Roll back",
+        "search": "Filter synced files",
+        "sha": "SHA-256",
+        "state": "Status",
+        "title": "Version history",
+        "version": "Version"
+      }
     }
   },
   "menu": {

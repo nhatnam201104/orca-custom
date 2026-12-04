@@ -9,6 +9,7 @@ import type {
   ZcodePlanCredentialsApi
 } from './api/agent-accounts/agent-account-api'
 import type { HooksApi } from './api/agent-hooks/agent-hook-api'
+import type { CloudSyncApi } from '../shared/cloud-sync/cloud-sync-ipc-types'
 import type { SkillsApi } from './api/skills/agent-skill-api'
 import type { AgentAwakeApi, AgentStatusApi } from './api/agent-status/agent-status-api'
 import type {
@@ -140,6 +141,8 @@ export type PreloadApi = {
   cli: CliApi
   orcaUninstall: OrcaUninstallApi
   codexConfigSync: CodexConfigSyncApi
+  /** Desktop only: explicit, user-started Cloud Sync of bots and Claude skills. */
+  cloudSync: CloudSyncApi
   preflight: PreflightApi
   notifications: NotificationsApi
   onboarding: OnboardingApi

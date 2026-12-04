@@ -18,6 +18,7 @@ import {
 } from './settings-capability-section-renderers'
 import {
   renderArtifactsSettingsSection,
+  renderCloudSyncSettingsSection,
   renderSessionHistorySettingsSection,
   renderAutomationsSettingsSection,
   renderGeneralSettingsSection,
@@ -161,7 +162,9 @@ export function renderSettingsPage(
             className={cn(
               'mx-auto flex w-full flex-col gap-6 px-8 pt-6',
               view.isFocusedShortcutsPane ? 'h-full pb-6' : 'pb-24',
-              view.isFocusedSetupGuidePane || view.isWidePluginsPane ? 'max-w-6xl' : 'max-w-[784px]'
+              view.isFocusedSetupGuidePane || view.isWidePluginsPane || view.isWideCloudSyncPane
+                ? 'max-w-6xl'
+                : 'max-w-[784px]'
             )}
           >
             {navigation.visibleNavSections.length === 0 ? (
@@ -192,6 +195,7 @@ export function renderSettingsPage(
                   {renderArtifactsSettingsSection(context, t)}
                   {renderShareSkillsSettingsSection(context, t)}
                   {renderSharedLinksSettingsSection(context, t)}
+                  {renderCloudSyncSettingsSection(context, t)}
                   {renderSessionHistorySettingsSection(context, t)}
                   {renderGitSettingsSection(context, t)}
                   {renderTasksSettingsSection(context, t)}

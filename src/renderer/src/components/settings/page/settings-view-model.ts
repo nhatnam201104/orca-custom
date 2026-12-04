@@ -191,6 +191,8 @@ export function buildSettingsViewModel(
     model.activeSectionId === 'setup-guide' && model.settingsSearchQuery.trim() === ''
   // Why no query check: search still shows only the active section.
   const isWidePluginsPane = model.activeSectionId === 'plugins'
+  // Cloud Sync lays its account/key and push/restore panels side by side on wide windows.
+  const isWideCloudSyncPane = model.activeSectionId === 'cloud-sync'
 
   return {
     generalNavGroups,
@@ -198,7 +200,8 @@ export function buildSettingsViewModel(
     isSectionMounted,
     isFocusedShortcutsPane,
     isFocusedSetupGuidePane,
-    isWidePluginsPane
+    isWidePluginsPane,
+    isWideCloudSyncPane
   }
 }
 

@@ -50,6 +50,7 @@ const SETTINGS_NAV_TARGETS = [
   'session-history',
   'share-skills',
   'shared-links',
+  'cloud-sync',
   'automations',
   'bots',
   'orca-account',

@@ -24,7 +24,8 @@ import {
   PathRejectedError,
   type Comparison,
   type FileKey,
-  type PathParts
+  type PathParts,
+  type SyncScope
 } from './cloud-sync-types'
 
 export {
@@ -90,7 +91,7 @@ export function validateBotOwner(owner: string): void {
   }
 }
 
-export function isSyncScope(scope: string): boolean {
+export function isSyncScope(scope: string): scope is SyncScope {
   return SYNC_SCOPES.some((known) => known === scope)
 }
 
