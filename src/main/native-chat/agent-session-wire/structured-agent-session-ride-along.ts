@@ -13,6 +13,8 @@ import {
 } from '../../../shared/agent-session/lifecycle/stopping/agent-session-stopped-history'
 import type { AgentJournalTurnScope } from '../../../shared/agent-session/journal/agent-session-journal-turn-scope'
 import type { AgentSessionHandoverContext } from './host/structured-agent-session-host-types'
+import { isBotGroupMemberSession } from '../../../shared/bots/bot-group'
+import { applyPromptBudgetGate } from '../../../shared/agent-session/requests/agent-session-context-budget'
 import { agentSessionInstructionsContext } from '../../runtime/agent-session/records/agent-session-instructions-receipt'
 import type { AutomationResultNote } from '../../../shared/bots/bot-automation-result-note'
 import {
@@ -70,6 +72,7 @@ export function structuredAgentSessionRideAlong(
       const record = ctx.record?.()
       context = record ? agentSessionInstructionsContext(record) : null
       held = record ? (record.instructionsKey ?? null) : undefined
+      const groupMember = isBotGroupMemberSession(ctx.sessionId)
       const [read, named] = await Promise.all([
         readPlan(scope),
         agentSessionSendDeliversStoppedHistory(submission, body)
@@ -78,22 +81,38 @@ export function structuredAgentSessionRideAlong(
       ])
       plan = read
       mentions = named ?? null
-      results = await carriedAutomationResults(ctx.journal, scope, submission, body)
-      await markAutomationResultsRead(ctx.journal, results, submission.clientMessageId, fence)
+      results = groupMember
+        ? []
+        : await carriedAutomationResults(ctx.journal, scope, submission, body)
+      if (results.length > 0) {
+        await markAutomationResultsRead(ctx.journal, results, submission.clientMessageId, fence)
+      }
     },
     outgoing: (sent) => {
       // A plan may only vouch for what the launch gave, with nothing to say.
       const text = plan?.text || null
+      const rideParts = [...(text ? [text] : []), ...automationResultsRideAlong(results)]
+      const allParts = [...rideParts, ...(mentions ? [mentions] : [])]
+      const gated = applyPromptBudgetGate(sent, allParts)
+      const mentionsUsed = mentions ? gated.parts.at(-1) || null : null
+      const mainParts = (mentions ? gated.parts.slice(0, -1) : gated.parts).filter(Boolean)
+      const baseBody = gated.body
       const own =
         carried || !text
-          ? withRideAlong(sent, [...(text ? [text] : []), ...automationResultsRideAlong(results)])
-          : { ...sent, blocks: [{ type: 'text' as const, text }, ...sent.blocks] }
-      if (!mentions) {
+          ? withRideAlong(baseBody, mainParts)
+          : {
+              ...baseBody,
+              blocks: [
+                ...mainParts.map((part) => ({ type: 'text' as const, text: part })),
+                ...baseBody.blocks
+              ]
+            }
+      if (!mentionsUsed) {
         return own
       }
       return agentSessionSendCarriesStoppedHistory(own)
-        ? withRideAlong(own, [mentions])
-        : { ...own, blocks: [{ type: 'text' as const, text: mentions }, ...own.blocks] }
+        ? withRideAlong(own, [mentionsUsed])
+        : { ...own, blocks: [{ type: 'text' as const, text: mentionsUsed }, ...own.blocks] }
     },
     taken: async (fence) => {
       const writeReceipt = ctx.recordRanOptions?.instructions

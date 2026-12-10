@@ -298,12 +298,19 @@ export function joinedTurnSections(
   if (memo.size > FEEDS_MEMO_MAX) {
     memo.delete(memo.keys().next().value ?? '')
   }
-  const said = slots.filter(
-    (section, index): section is BotActiveWorkSection =>
-      section !== null &&
-      (section.key !== NOTHING_LIVE_KEY ||
-        (before[index]?.key ?? NOTHING_LIVE_KEY) !== NOTHING_LIVE_KEY)
-  )
+  const said = slots.filter((section, index): section is BotActiveWorkSection => {
+    if (section === null) {
+      return false
+    }
+    const previous = before[index]?.key
+    if (previous === undefined) {
+      return section.key !== NOTHING_LIVE_KEY
+    }
+    if (section.key === previous) {
+      return false
+    }
+    return section.key !== NOTHING_LIVE_KEY || previous !== NOTHING_LIVE_KEY
+  })
   return said.length === 0
     ? null
     : {

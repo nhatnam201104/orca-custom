@@ -24,6 +24,7 @@ import { BOT_FIRST_RUN_RULES } from './bot-preamble'
 import { linkBotOwnSkills } from './bot-own-skills'
 import { botSessionInstructions } from './bot-session-instructions'
 import { createBotSessionMentions } from './bot-session-mentions'
+import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { BotController } from './bot-controller'
 import type { BotWorkRecord } from './bot-work-record'
 import {
@@ -134,7 +135,14 @@ export function botStructuredSessionWiring(deps: {
     },
     deps.recentChats,
     deps.unansweredQuestionNote,
-    (botId) => botById(botId)?.name ?? null
+    (botId) => botById(botId)?.name ?? null,
+    {
+      save: (sessionId, state) => {
+        void getStructuredAgentSessionHost()
+          ?.deps.store.updateRecord(sessionId, { kind: 'turn-context-state', state })
+          .catch(() => undefined)
+      }
+    }
   )
   // The host's bots at install move their saved values out now, not when each next launches.
   const scrub = deps.scrubToolSecrets
@@ -164,10 +172,13 @@ export function botStructuredSessionWiring(deps: {
   return {
     resolveSessionInstructions: (record, launchDirectory, linkedSkills, eachStart) => {
       const bot = botOfRecord(record)
+      const isBackground =
+        deps.lookAround.botOfLook(record.sessionId) !== null ||
+        deps.lookAround.botOfTidyUp(record.sessionId) !== null
       return botSessionInstructions(
         turnContext,
         bot ? [bot] : [],
-        { ...record, instructionsEachStart: eachStart },
+        { ...record, instructionsEachStart: eachStart, isBackground },
         launchDirectory,
         linkedSkills
       )
@@ -252,6 +263,7 @@ export function botStructuredSessionWiring(deps: {
     turnContext: {
       ...turnContext,
       mentions,
+      markCompacted: turnContext.markCompacted,
       handedOver: (sessionId, message) => {
         deps.work.handedOver(sessionId, message)
         turnContext.handedOver?.(sessionId, message)

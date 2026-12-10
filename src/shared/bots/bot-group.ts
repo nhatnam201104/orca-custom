@@ -5,8 +5,7 @@ import type {
 } from '../agent-session/journal/agent-session-journal-types'
 import { structuredAgentTurnAnchors } from '../native-chat/transcript/turns/native-chat-turn-membership'
 import { remoteMemberKey } from './bot-group-mentions'
-import { remoteAnswerLines, remoteMemberAsked } from './bot-group-remote-context'
-import type { BotGroup, BotGroupMember, BotGroupMessage } from './bot-group-schema'
+import type { BotGroup, BotGroupMember } from './bot-group-schema'
 
 export {
   BotGroupCreate,
@@ -251,57 +250,11 @@ export function botGroupCompletedReply(
   return full ? { text: full.slice(-16_000), full, completedAt } : null
 }
 
-/** What a member has not seen: posts and replies since it was last asked (all, if new), newest kept
- *  under the cap. Local replies are keyed by operation; remote answers ride on their post. */
-export function botGroupContext(
-  messages: readonly BotGroupMessage[],
-  completed: ReadonlyMap<string, string>,
-  member: Pick<BotGroupMember, 'botId' | 'sessionId'> | { remoteKey: string }
-): string {
-  const local = 'sessionId' in member ? member : null
-  const remoteKey = 'remoteKey' in member ? member.remoteKey : null
-  const seen = messages.findLastIndex((message) =>
-    local
-      ? message.turns.some(
-          (turn) => turn.sessionId === local.sessionId && !turn.mailbox && !turn.error
-        )
-      : remoteMemberAsked(message, remoteKey)
-  )
-  const lines = messages.slice(Math.max(seen, 0)).flatMap((message, index) => [
-    ...(seen !== -1 && index === 0
-      ? []
-      : [
-          {
-            author: message.author,
-            text: message.text,
-            ...(message.images?.length
-              ? { images: message.images.map(({ name, path }) => ({ name, path })) }
-              : {})
-          }
-        ]),
-    ...message.turns.flatMap((turn) => {
-      const text = completed.get(turn.operationId)
-      return text && turn.botId !== local?.botId
-        ? [{ author: { kind: 'bot' as const, id: turn.botId, name: turn.botName }, text }]
-        : []
-    }),
-    ...remoteAnswerLines(message, remoteKey)
-  ])
-  return fitBotGroupContext(lines)
-}
-
-/** The serialized room history a member turn quotes, at most. */
-export const BOT_GROUP_CONTEXT_MAX = 24_000
-
-/** Room history lines serialized under the context budget: the oldest go first, never the last
- *  `kept` (lines a turn must see, such as the reply that handed it the turn). */
-export function fitBotGroupContext(lines: readonly unknown[], kept = 0): string {
-  let start = 0
-  while (
-    start < lines.length - kept &&
-    JSON.stringify(lines.slice(start)).length > BOT_GROUP_CONTEXT_MAX
-  ) {
-    start += 1
-  }
-  return JSON.stringify(lines.slice(start))
-}
+export {
+  BOT_GROUP_CONTEXT_MAX,
+  BOT_GROUP_CROSS_BOT_REPLY_MAX,
+  BOT_GROUP_SUMMARY_MAX_CHARS,
+  botGroupContext,
+  clipGroupEntryText,
+  fitBotGroupContext
+} from './bot-group-context'

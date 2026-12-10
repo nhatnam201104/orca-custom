@@ -21,6 +21,8 @@ import {
 } from '../../../../../../shared/orchestration/orchestration-timing-budgets'
 import { buildOrchestrationTaskDisplayMetadata } from '../../../../../../shared/orchestration/orchestration-task-display'
 import { assertWorkerStartTaskSpecWithinPromptBudget } from './start/admission/worker-start-prompt-budget'
+import { sessionCallerOf } from '../../../../orchestration/addressing/orchestration-caller-identity'
+import { isBotGroupMemberSession } from '../../../../../../shared/bots/bot-group'
 import { ORCA_SESSION_ADDRESS_PREFIX } from '../../../../../../shared/agent-session/identity/orca-session-address-prefix'
 import { ORCHESTRATION_SESSION_CALLER_ERROR_CODES as SESSION_CODES } from '../../../../../../shared/orchestration/orchestration-session-caller-codes'
 import { resolveDispatchCreator } from '../runs/dispatch-creator'
@@ -210,9 +212,10 @@ export async function prepareWorkerStart(
     callerEvidence: orchestrationCompatibilityEvidence,
     callerSession: orchestrationCaller
   })
+  const isGroupMember = isBotGroupMemberSession(sessionCallerOf(orchestrationCaller)?.sessionId)
   if (params.spec) {
     // Before the Run resolves, so a refused spec cannot leave a new Run bound.
-    await assertWorkerStartTaskSpecWithinPromptBudget(params.spec)
+    await assertWorkerStartTaskSpecWithinPromptBudget(params.spec, { isGroupMember })
   }
   const taskDeps = parseTaskDeps(params.deps)
   const qualified = followUp
@@ -265,7 +268,7 @@ export async function prepareWorkerStart(
     })
   }
   if (existingTask) {
-    await assertWorkerStartTaskSpecWithinPromptBudget(existingTask.spec)
+    await assertWorkerStartTaskSpecWithinPromptBudget(existingTask.spec, { isGroupMember })
   }
   if (followUp) {
     const placement = await followUp.place(() => {
@@ -289,7 +292,7 @@ export async function prepareWorkerStart(
       .join('\n\n')
     params = { ...params, worktree: `id:${worktreeId}`, ...launchPlacement, spec }
     followUp = { ...followUp, reopen, retainedChat, earlierWork }
-    await assertWorkerStartTaskSpecWithinPromptBudget(spec)
+    await assertWorkerStartTaskSpecWithinPromptBudget(spec, { isGroupMember })
   } else {
     params = withRetryWorkerLaunchDefaults(runtime, db, existingTask?.id, params)
   }

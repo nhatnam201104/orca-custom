@@ -1,4 +1,5 @@
 // What a bot chat's agent was given, as far as Orca knows: per session, in memory.
+import type { BotTurnContextPersistedState } from '../../shared/agent-session/lifecycle/agent-session-record'
 import type { BotMemoryTopics } from './bot-turn-memory-update'
 import { botMemoryKnown, botTurnFingerprint as fingerprint } from './bot-turn-memory-update'
 import type { BotTurnSkills } from './bot-turn-linked-skills'
@@ -35,7 +36,7 @@ export type BotTurnGiven = BotTurnSkills & {
   orcaRules: BotTurnRules
 }
 
-/** What a launch gave its agent: the files when `delivered`, and nothing yet of memory/ or turns. */
+/** What a launch gave its agent: the files when `delivered`, or restored persisted fingerprints across restarts. */
 export function launchedBotTurnGiven(launch: {
   botId: string
   folder: string
@@ -44,23 +45,36 @@ export function launchedBotTurnGiven(launch: {
   memoryRecord: number
   skillProjects: string | null
   orcaRules: BotLaunchedRules
+  persisted?: BotTurnContextPersistedState | null
 }): BotTurnGiven {
-  const { files, delivered } = launch
+  const { files, delivered, persisted } = launch
+  const canRestore =
+    !delivered && persisted !== null && persisted !== undefined && !persisted.compacted
+  const memoryFingerprint = fingerprint(files.memory)
+  const restoredMemory = canRestore ? (persisted.memory ?? null) : null
   return {
     botId: launch.botId,
     folder: launch.folder,
-    soul: delivered ? fingerprint(files.soul) : null,
-    memory: delivered ? fingerprint(files.memory) : null,
-    memoryText: delivered ? botMemoryKnown(null, files.memory) : null,
+    soul: delivered ? fingerprint(files.soul) : canRestore ? (persisted.soul ?? null) : null,
+    memory: delivered ? memoryFingerprint : restoredMemory,
+    memoryText: delivered
+      ? botMemoryKnown(null, files.memory)
+      : restoredMemory !== null && restoredMemory === memoryFingerprint
+        ? botMemoryKnown(null, files.memory)
+        : null,
     topics: null,
     topicsAtStart: null,
-    recentChats: null,
+    recentChats: canRestore ? (persisted.recentChats ?? null) : null,
     memoryRecord: launch.memoryRecord,
     memoryAtStart: null,
     receiptAtStart: null,
     scannedThrough: null,
     skillsNow: null,
-    skills: fingerprint(null),
+    skills: delivered
+      ? fingerprint(null)
+      : canRestore
+        ? (persisted.skills ?? fingerprint(null))
+        : fingerprint(null),
     skillProjects: launch.skillProjects,
     orcaRules: botLaunchedTurnRules(launch.orcaRules)
   }

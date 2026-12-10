@@ -10,8 +10,17 @@ export type NativeChatContextUsageSummary = {
   rows: readonly { name: string; tokens: number; percentage: number; deferred?: true }[]
 }
 
+/** Past this usage percentage, Trigger proactive background compaction before cliff bloat. */
+export const PROACTIVE_COMPACT_PERCENTAGE = 75
+
 /** Past this the window is nearly spent, so the ring turns red to say so. */
-const CRITICAL_PERCENTAGE = 90
+export const CRITICAL_PERCENTAGE = 90
+
+export function shouldTriggerProactiveCompaction(
+  usage: Pick<NativeChatContextUsageSummary, 'percentage'>
+): boolean {
+  return Number.isFinite(usage.percentage) && usage.percentage >= PROACTIVE_COMPACT_PERCENTAGE
+}
 
 /** What a ring draws: its fill clamped to 0-100, the red state, and the token counts as shown. */
 export function contextUsageRingReadout(usage: NativeChatContextUsageSummary): {

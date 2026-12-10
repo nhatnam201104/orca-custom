@@ -144,6 +144,19 @@ export function formatMessageBanner(
   return formatMessageBannerWithContent(msg, options).text
 }
 
+export const MAX_INLINE_MAIL_BODY_CHARS = 4_000
+export const MAX_INLINE_MAIL_PAYLOAD_CHARS = 2_000
+
+function clipInlineMailField(value: string, maxChars: number, cli: string): string {
+  if (value.length <= maxChars) {
+    return value
+  }
+  const omitted = value.length - maxChars
+  const note = `\n… (truncated ${omitted} chars; inspect full mail with \`${cli} orchestration check\`)`
+  const keep = Math.max(0, maxChars - note.length)
+  return `${value.slice(0, keep)}${note}`
+}
+
 export function formatMessageBannerWithContent(
   msg: MessageRow,
   options: MessageFormattingOptions = {}
@@ -175,8 +188,17 @@ export function formatMessageBannerWithContent(
     appendLegacyGuidance(lines, authority, options.supportedActionHints ?? [])
   }
 
-  const body = msg.body ? appendField(msg.body) : undefined
-  const payload = msg.payload ? appendField(msg.payload, '[Payload: ', ']') : undefined
+  const cli = options.cliCommand ?? 'orca'
+  const body = msg.body
+    ? appendField(clipInlineMailField(msg.body, MAX_INLINE_MAIL_BODY_CHARS, cli))
+    : undefined
+  const payload = msg.payload
+    ? appendField(
+        clipInlineMailField(msg.payload, MAX_INLINE_MAIL_PAYLOAD_CHARS, cli),
+        '[Payload: ',
+        ']'
+      )
+    : undefined
 
   if (authority === 'current' && options.followUp) {
     lines.push(`[${formatReportFollowUpLine(options.followUp, options.cliCommand ?? 'orca')}]`)

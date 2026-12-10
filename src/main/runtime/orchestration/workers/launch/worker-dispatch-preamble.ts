@@ -32,6 +32,8 @@ export type PreambleParams = {
   subWorkersInOwnRun?: boolean
   // Mail already in the Dispatch's mailbox, which no wake will announce.
   unreadMail?: boolean
+  // True when re-dispatching a reused live worker session that already received CLI rules.
+  redispatch?: boolean
 }
 
 /** A session address names a chat worker; any other handle is a terminal. */
@@ -96,6 +98,18 @@ function checkLines({
 export function buildDispatchPreamble(params: PreambleParams): string {
   // Dev agents must reach the dev socket through orca-dev.
   const cli = params.devMode ? 'orca-dev' : (params.cliCommand ?? 'orca')
+  // Show real drift even below refusal threshold so workers notice stale artifacts early.
+  const drift =
+    params.baseDrift && params.baseDrift.behind > 0 ? buildDriftSection(params.baseDrift) : ''
+  if (params.redispatch) {
+    return [
+      `You are continuing supervised work inside Orca (follow the CLI rules from your initial dispatch, using the new IDs below).`,
+      dispatchIdentityLines(params),
+      `Finish command: \`${cli} orchestration send --from ${params.workerHandle} --type worker_done --subject "<short status>" --body "<3-sentence summary>" --task-id ${params.taskId} --dispatch-id ${params.dispatchId} --outcome succeeded\``,
+      ...(drift ? [drift.trim()] : []),
+      `\n=== TASK ===\n${params.taskSpec}`
+    ].join('\n\n')
+  }
   const chat = isSessionHandle(params.workerHandle)
   const surface = chat ? 'chat' : 'terminal'
   const postDoneInstructions = buildPostWorkerDoneInstructions({
@@ -137,10 +151,6 @@ ${checkLines({ chat, unreadMail: params.unreadMail, cli, workerHandle: params.wo
 \`\`\`
 
 ${postDoneInstructions}`
-
-  // Show real drift even below refusal threshold so workers notice stale artifacts early.
-  const drift =
-    params.baseDrift && params.baseDrift.behind > 0 ? buildDriftSection(params.baseDrift) : ''
 
   const subDispatch = params.canDispatchSubWorkers
     ? params.subWorkersInOwnRun

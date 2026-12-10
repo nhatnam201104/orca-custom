@@ -2,6 +2,8 @@
 import type { Nodes } from 'mdast'
 import {
   BOT_GROUP_CONTEXT_MAX,
+  BOT_GROUP_CROSS_BOT_REPLY_MAX,
+  clipGroupEntryText,
   fitBotGroupContext,
   type BotGroupMessage,
   type BotGroupTurn
@@ -67,6 +69,9 @@ export async function blankMarkdownCode(reply: string): Promise<string> {
 }
 
 /** A finished member turn's reply: whole, as mentions read it, and as saved for room history. */
+export const MAX_GROUP_HANDOFF_DEPTH = 4
+export const MAX_GROUP_TURNS_PER_ROOT = 10
+
 export type GroupMemberReply = { full: string; saved: string }
 
 /** Wakes each member `reply` names, on a line of its own under the post `message` serves; mail
@@ -106,11 +111,34 @@ export async function handOffGroupMentions(
       mailed.add(requester.id)
     }
     const bots = groups.runtime.bots.list()
+    const currentDepth = root.handoffs ?? 0
+    const rootMessages = groups.store
+      .roomMessages(groupId, threadId, Number.MAX_SAFE_INTEGER)
+      .filter((entry) => entry.id === rootRequestId || entry.rootRequestId === rootRequestId)
+    const rootTurnsCount = rootMessages.reduce((sum, entry) => sum + entry.turns.length, 0)
+    if (currentDepth >= MAX_GROUP_HANDOFF_DEPTH || rootTurnsCount >= MAX_GROUP_TURNS_PER_ROOT) {
+      markHandedOff(groups, message.id, turn.operationId, [])
+      return []
+    }
+    const seenEdges = new Set<string>()
+    for (const entry of rootMessages) {
+      if (entry.mentioned && entry.requester) {
+        for (const t of entry.turns) {
+          seenEdges.add(`${entry.requester.id}->${t.botId}`)
+        }
+      }
+    }
+    const remainingTurnBudget = Math.max(0, MAX_GROUP_TURNS_PER_ROOT - rootTurnsCount)
     const named = active(turn.botId, turn.sessionId)
-      ? botGroupReplyMentions(await blankMarkdownCode(reply.full), room, bots, turn.botId).filter(
-          ({ id }) =>
-            active(id) && !mailed.has(id) && bots.some((bot) => bot.id === id && !bot.paused)
-        )
+      ? botGroupReplyMentions(await blankMarkdownCode(reply.full), room, bots, turn.botId)
+          .filter(
+            ({ id }) =>
+              active(id) &&
+              !mailed.has(id) &&
+              !seenEdges.has(`${turn.botId}->${id}`) &&
+              bots.some((bot) => bot.id === id && !bot.paused)
+          )
+          .slice(0, remainingTurnBudget)
       : []
     const targets = named.map(({ id }) => id)
     if (targets.length === 0) {
@@ -134,6 +162,10 @@ export async function handOffGroupMentions(
     // The marker and each woken line with its owed delivery commit together.
     groups.store.transaction(() => {
       markHandedOff(groups, message.id, turn.operationId, targets)
+      const latestRoot = groups.store.message(rootRequestId)
+      if (latestRoot) {
+        groups.store.update({ ...latestRoot, handoffs: (latestRoot.handoffs ?? 0) + 1 })
+      }
       for (const woken of turns) {
         stored.push(
           groups.store.append(
@@ -204,42 +236,57 @@ function markHandedOff(
 const EXCERPT_BEFORE = 1_000
 const EXCERPT_AFTER = 3_000
 
-/** `context` (the quoted history lines) holding the speaker's reply where it names this member: the
- *  saved reply when the mention is in it, else an excerpt around the mention, cut further around
- *  the mention until it alone fits the room-history budget. That line is kept and older lines go
- *  first to fit the rest. */
+function splitGroupContextEntries(context: string): unknown[] {
+  const trimmed = context.trim()
+  if (!trimmed) {
+    return []
+  }
+  if (trimmed === '[]' || trimmed.startsWith('[{')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      if (Array.isArray(parsed)) {
+        return parsed
+      }
+    } catch {
+      // Fall through to linear splitting.
+    }
+  }
+  return trimmed.split(/\n(?=\[[^\]]+\]: )/)
+}
+
+/** `context` holding the speaker's reply where it names this member: the saved reply when the
+ *  mention is in it, else an excerpt around the mention, bounded to fit room-history budget. */
 function withNamingReply(
   context: string,
   speaker: BotGroupTurn,
   reply: GroupMemberReply,
   mentionAt: number
 ): string {
-  const lines: unknown[] = JSON.parse(context)
-  const author = { kind: 'bot', id: speaker.botId, name: speaker.botName }
+  const entries = splitGroupContextEntries(context)
   const savedFrom = reply.full.length - reply.saved.length
   const inSaved = mentionAt >= savedFrom
   const source = inSaved ? reply.saved : reply.full
   const at = inSaved ? mentionAt - savedFrom : mentionAt
   let before = inSaved ? at : EXCERPT_BEFORE
   let after = inSaved ? source.length - at : EXCERPT_AFTER
-  let text = excerpt(source, at, before, after)
-  while (JSON.stringify([{ author, text }]).length > BOT_GROUP_CONTEXT_MAX) {
+  const maxEntryText = Math.min(
+    BOT_GROUP_CROSS_BOT_REPLY_MAX,
+    Math.max(256, BOT_GROUP_CONTEXT_MAX - 128)
+  )
+  let text = clipGroupEntryText(excerpt(source, at, before, after), maxEntryText)
+  const entryLine = `[${speaker.botName}]: ${text}`
+  if (entryLine.length > BOT_GROUP_CONTEXT_MAX) {
     before = Math.floor(before / 2)
     after = Math.floor(after / 2)
-    text = excerpt(source, at, before, after)
+    text = clipGroupEntryText(excerpt(source, at, before, after), BOT_GROUP_CONTEXT_MAX - 64)
   }
-  const index = lines.findIndex(
-    (line) =>
-      typeof line === 'object' &&
-      line !== null &&
-      'text' in line &&
-      line.text === text &&
-      'author' in line &&
-      JSON.stringify(line.author) === JSON.stringify(author)
+  const finalLine = `[${speaker.botName}]: ${text}`
+  const existingIdx = entries.findIndex(
+    (entry) => typeof entry === 'string' && entry.includes(speaker.botName) && entry.includes(text)
   )
-  return index === -1
-    ? fitBotGroupContext([...lines, { author, text }], 1)
-    : fitBotGroupContext(lines, lines.length - index)
+  return existingIdx === -1
+    ? fitBotGroupContext([...entries, finalLine], 1)
+    : fitBotGroupContext(entries, entries.length - existingIdx)
 }
 
 /** `source` from `before` units ahead of `at` to `after` units past it, marked where cut. */

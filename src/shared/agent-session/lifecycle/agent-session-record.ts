@@ -16,9 +16,18 @@ import {
 import type { AgentSessionLastTurn } from './records/agent-session-last-turn'
 import type { AgentSessionForkedFrom } from './records/agent-session-forked-from'
 export type { AgentSessionForkedFrom }
-import type { ExecutionHostId } from '../../execution-host/execution-host'
-import { isAgentSessionConversationCommandRecord } from '../conversation-context/agent-session-conversation-command'
-import type { AgentSessionConversationCommandRecord } from '../conversation-context/agent-session-conversation-command'
+import {
+  isAgentSessionExecutionLocation,
+  type AgentSessionExecutionLocation
+} from './agent-session-execution-location'
+export * from './agent-session-execution-location'
+import type { BotTurnContextPersistedState } from './agent-session-turn-context-state'
+export type { BotTurnContextPersistedState }
+
+import {
+  isAgentSessionConversationCommandRecord,
+  type AgentSessionConversationCommandRecord
+} from '../conversation-context/agent-session-conversation-command'
 import {
   decodePersistedAgentSessionProviderHandleChain,
   type AgentSessionProviderHandleLink
@@ -40,17 +49,6 @@ import {
 import type { AgentSessionRunPlacement } from './agent-session-run-placement'
 
 export const AGENT_SESSION_RECORD_SCHEMA_VERSION = 2 as const
-
-export type AgentSessionWorkspaceKind = 'git-worktree' | 'folder'
-
-/** WSL shares the local host id but has a distinct filesystem, account root and process namespace; isolate sessions from native twins. */
-export type AgentSessionExecutionLocation = {
-  executionHostId: ExecutionHostId
-  /** Distro name when the provider runs inside WSL; null for native and remote hosts. */
-  wslDistro: string | null
-  workspaceId: string
-  workspaceKind: AgentSessionWorkspaceKind
-}
 
 /** Provider launch environment captured by the host when the session is created. */
 export type AgentSessionLaunchEnv = Record<string, string>
@@ -151,6 +149,8 @@ export type AgentSessionRecord = {
   forkedFrom?: AgentSessionForkedFrom
   /** Key of the host-owned instructions this provider context was confirmed to hold; absent: unknown. */
   instructionsKey?: string
+  /** Last confirmed bot turn-context fingerprints so restarts/resumes only emit real deltas. */
+  turnContextState?: BotTurnContextPersistedState
   lease: AgentSessionLease
   createdAt: number
   updatedAt: number
@@ -168,38 +168,6 @@ const isBoundedString = (value: unknown, max: number): value is string =>
 
 export const isAgentSessionId = (value: unknown): value is string =>
   typeof value === 'string' && SESSION_ID_PATTERN.test(value)
-
-/** NUL cannot occur in a host id, distro name, or workspace id, so no component can forge a join. */
-
-/** Separate native/WSL/SSH workspace copies so one host cannot adjudicate another's lease. */
-export function agentSessionScopeKey(location: AgentSessionExecutionLocation): string {
-  return [location.executionHostId, location.wslDistro ?? '', location.workspaceId].join('\u0000')
-}
-
-export function agentSessionExecutionLocationsEqual(
-  left: AgentSessionExecutionLocation,
-  right: AgentSessionExecutionLocation
-): boolean {
-  return (
-    agentSessionScopeKey(left) === agentSessionScopeKey(right) &&
-    left.workspaceKind === right.workspaceKind
-  )
-}
-
-export function isAgentSessionExecutionLocation(
-  value: unknown
-): value is AgentSessionExecutionLocation {
-  if (typeof value !== 'object' || value === null) {
-    return false
-  }
-  const location = value as Partial<AgentSessionExecutionLocation>
-  return (
-    isBoundedString(location.executionHostId, MAX_ID_LENGTH) &&
-    (location.wslDistro === null || isBoundedString(location.wslDistro, MAX_ID_LENGTH)) &&
-    isBoundedString(location.workspaceId, MAX_ID_LENGTH) &&
-    (location.workspaceKind === 'git-worktree' || location.workspaceKind === 'folder')
-  )
-}
 
 export function isAgentSessionProcessIdentity(
   value: unknown

@@ -1,8 +1,11 @@
 import { BotFailureError } from '../../shared/bots/bot-failure-copy'
 import { randomUUID } from 'node:crypto'
+import { rm } from 'node:fs/promises'
+import { basename } from 'node:path'
 import type { z } from 'zod'
 import {
   botGroupRoomMembers,
+  botGroupSessionIds,
   indexBotGroupJournal,
   type BotGroup,
   type BotGroupCreate,
@@ -11,10 +14,16 @@ import {
 } from '../../shared/bots/bot-group'
 import type { Bot } from '../../shared/bot-types'
 import { runKeyedSerializedOperation } from '../../shared/concurrency/keyed-serialized-operations'
-import { requireStructuredHost, startBotSession } from './bot-chat-session'
+import { requireStructuredHost } from './bot-chat-session'
 import type { BotGroupRuntime } from './bot-group-runtime'
 import * as remote from './bot-group-remote'
-import { closeMemberChat } from './bot-mail-chat'
+import {
+  closeSessions,
+  purgeGroupMemberSessions,
+  reserveMembers,
+  startMembers
+} from './bot-group-member-session'
+export { closeSessions, reserveMembers, startMembers }
 
 /** The bots behind these ids, refusing duplicates and bots this host cannot run in a room. */
 export function requireGroupBots(groups: BotGroupRuntime, ids: readonly string[]): Bot[] {
@@ -41,7 +50,9 @@ export async function createBotGroup(
   const bots = requireGroupBots(groups, input.botIds)
   const remoteMembers = await remote.resolveNewGroupRemoteMembers(groups, bots, input)
   const id = randomUUID()
-  const members = await startMembers(groups, bots)
+  // Lazy member session creation: reserve deterministic member IDs now and start the native
+  // session only when a turn is actually delivered to that member.
+  const members = reserveMembers(bots)
   let home: Awaited<ReturnType<typeof groups.runtime.bots.createGroupHome>> | null = null
   try {
     home = await groups.runtime.bots.createGroupHome(input.name, bots[0].agent)
@@ -89,7 +100,7 @@ export async function updateBotGroup(
     try {
       if (joiningBots.length > 0) {
         for (const _room of botGroupRoomMembers(previous)) {
-          joining.push(await startMembers(groups, joiningBots))
+          joining.push(reserveMembers(joiningBots))
         }
       }
       const roster = (room: readonly BotGroupMember[], fresh: readonly BotGroupMember[]) =>
@@ -160,8 +171,7 @@ export function createBotGroupThread(
     if (previous.members.length === 0) {
       throw new BotFailureError('groupEmptyBeforeThread')
     }
-    const members = await startMembers(
-      groups,
+    const members = reserveMembers(
       requireGroupBots(
         groups,
         previous.members.map((member) => member.botId)
@@ -183,14 +193,20 @@ export function createBotGroupThread(
   })
 }
 
-/** Removes the room's rows first, so no queued turn is admitted while its sessions close. */
+/** Removes the room's rows first, closes active chats, and purges orphan session records/folders. */
 export function deleteBotGroup(groups: BotGroupRuntime, groupId: string): Promise<void> {
   return runKeyedSerializedOperation(groups.queues, groupId, async () => {
     const group = groups.store.get(groupId)
+    const allMembers = botGroupRoomMembers(group).flat()
+    const allSessionIds = Array.from(new Set(botGroupSessionIds([group, ...(group.threads ?? [])])))
     groups.store.deleteGroup(groupId)
     groups.changed()
-    await closeSessions(groups, botGroupRoomMembers(group).flat())
+    await closeSessions(groups, allMembers)
+    await purgeGroupMemberSessions(groups, allSessionIds)
     await groups.runtime.deleteFolderWorkspace(group.folderWorkspaceId)
+    if (group.folder && basename(group.folder).startsWith('group-')) {
+      await rm(group.folder, { recursive: true, force: true }).catch(() => undefined)
+    }
   })
 }
 
@@ -224,6 +240,9 @@ async function retireMembers(groups: BotGroupRuntime, next: BotGroup): Promise<B
   const frozen = new Map<string, ReturnType<typeof indexBotGroupJournal>>()
   const messages = groups.store.messages(group.id, Number.MAX_SAFE_INTEGER)
   for (const { sessionId } of leaving) {
+    if (!host.deps.store.getRecord(sessionId)) {
+      continue
+    }
     // Only the turns the member ran in this room, and the rows that place them.
     const operationIds = messages.flatMap((message) =>
       message.turns.flatMap((turn) => (turn.sessionId === sessionId ? [turn.operationId] : []))
@@ -284,35 +303,4 @@ function withFormerSessions(previous: BotGroup, next: BotGroup): BotGroup {
       )
     })
   }
-}
-
-/** One background native session per bot; if any fails to start, the others close. */
-export async function startMembers(
-  groups: BotGroupRuntime,
-  bots: readonly Bot[]
-): Promise<BotGroupMember[]> {
-  const started = await Promise.allSettled(
-    bots.map(async (bot) => ({
-      botId: bot.id,
-      sessionId: await startBotSession(groups.runtime, bot, {
-        sessionId: `bot-group-member-${randomUUID()}`,
-        background: true
-      })
-    }))
-  )
-  const members = started.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
-  const failed = started.find((result) => result.status === 'rejected')
-  if (failed) {
-    await closeSessions(groups, members)
-    throw failed.reason
-  }
-  return members
-}
-
-export async function closeSessions(
-  groups: BotGroupRuntime,
-  sessions: readonly BotGroupMember[]
-): Promise<void> {
-  // Settled, so one session that will not close never leaves the others open.
-  await Promise.allSettled(sessions.map((member) => closeMemberChat(groups.runtime, member)))
 }

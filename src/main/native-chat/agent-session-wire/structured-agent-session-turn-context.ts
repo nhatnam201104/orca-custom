@@ -48,6 +48,8 @@ export type StructuredAgentSessionTurnContext = {
   mentions?: (sessionId: string, message: AgentJournalMessageItem) => Promise<string | null>
   /** A person's message started a turn, whether or not it carries the plan (attachments don't). */
   handedOver?: (sessionId: string, message: AgentJournalMessageItem) => void
+  /** Clears cached turn-context fingerprints after provider compaction so deltas stay accurate. */
+  markCompacted?: (sessionId: string) => void
   /** A turn in this conversation ended, whoever started it; `readItems` reads its journal. */
   turnEnded?: (
     sessionId: string,

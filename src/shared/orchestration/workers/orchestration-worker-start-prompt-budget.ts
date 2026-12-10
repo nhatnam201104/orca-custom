@@ -23,6 +23,16 @@ export const ORCHESTRATION_WORKER_START_PROMPT_MAX_BYTES = Math.min(
 export const ORCHESTRATION_WORKER_START_TASK_SPEC_MAX_BYTES =
   ORCHESTRATION_WORKER_START_PROMPT_MAX_BYTES - WORKER_START_PREAMBLE_RESERVED_BYTES
 
+/** Tighter task spec limit for workers started by a group-chat member (reference workspace files for larger context). */
+export const ORCHESTRATION_GROUP_WORKER_START_TASK_SPEC_MAX_BYTES = 32_768
+
 export function isWorkerStartTaskSpecTooLarge(spec: string): Promise<boolean> {
   return isTerminalInputTooLargeWithYield(spec, ORCHESTRATION_WORKER_START_TASK_SPEC_MAX_BYTES)
+}
+
+export function isGroupWorkerStartTaskSpecTooLarge(spec: string): Promise<boolean> {
+  return isTerminalInputTooLargeWithYield(
+    spec,
+    ORCHESTRATION_GROUP_WORKER_START_TASK_SPEC_MAX_BYTES
+  )
 }

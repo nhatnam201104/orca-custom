@@ -10,10 +10,11 @@ import { readSharedBotChatTree } from './bot-chat-tree-host'
 import { BOT_ORCA_CLI } from './bot-preamble'
 
 export const BOT_RECENT_CHATS = {
-  max: 10,
+  max: 5,
   windowMs: 48 * 60 * 60 * 1000,
   replyChars: 150,
-  titleChars: 80
+  titleChars: 80,
+  maxWorkersPerChat: 3
 } as const
 
 export type BotRecentChat = {
@@ -59,14 +60,16 @@ export function botRecentChatsSection(
   const lines = chats.map((chat) => {
     const title = chat.title ? inlineUntrusted(chat.title, BOT_RECENT_CHATS.titleChars) : ''
     const said = chat.lastSaid ? inlineUntrusted(chat.lastSaid, BOT_RECENT_CHATS.replyChars) : ''
+    const extraWorkers = Math.max(0, chat.workers.length - BOT_RECENT_CHATS.maxWorkersPerChat)
     return [
       `${BOT_CHAT_ID_PREFIX}${chat.id}`,
       title ? JSON.stringify(title) : '(untitled)',
       ago(chat.lastActivityAt, now),
       ...(said ? [`last reply: ${JSON.stringify(said)}`] : []),
-      ...chat.workers.map(
-        (worker) => `worker running: ${JSON.stringify(inlineUntrusted(worker, 80))}`
-      )
+      ...chat.workers
+        .slice(0, BOT_RECENT_CHATS.maxWorkersPerChat)
+        .map((worker) => `worker running: ${JSON.stringify(inlineUntrusted(worker, 80))}`),
+      ...(extraWorkers > 0 ? [`(+${extraWorkers} more workers)`] : [])
     ].join('  ')
   })
   const text = [

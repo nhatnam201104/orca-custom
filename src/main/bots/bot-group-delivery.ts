@@ -19,6 +19,8 @@ import {
 import { hasAttachmentStoreReference } from './bot-attachment-images'
 import { admitBotGroupMessageAttachments, botGroupMessageSummary } from './bot-group-attachments'
 import { requireStructuredHost, type BotRunFields } from './bot-chat-session'
+import { ensureGroupMemberSessionStarted } from './bot-group-member-session'
+export { ensureGroupMemberSessionStarted }
 import { requireGroupBots } from './bot-group-membership'
 import type { BotGroupRuntime } from './bot-group-runtime'
 import { settleDeadGroupMailTurns } from './bot-group-dead-mail-turns'
@@ -232,11 +234,12 @@ export async function deliverTurn(
   groups.deliveries.add(turn.operationId)
   try {
     const host = await requireStructuredHost(groups.runtime)
+    const beforeRun = () => assertTurnActive(groups, message, turn)
+    beforeRun()
+    await ensureGroupMemberSessionStarted(groups, host, turn)
     if (await (await host.journalReads(turn.sessionId)).operationSent(turn.operationId)) {
       return undefined
     }
-    const beforeRun = () => assertTurnActive(groups, message, turn)
-    beforeRun()
     // A hand-off serves the person's post it continues, whose words and images it carries.
     const original =
       (message.mentioned && message.rootRequestId

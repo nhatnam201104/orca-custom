@@ -34,8 +34,40 @@ import {
   compactionChildWork,
   conversationCommandBlocked
 } from './structured-conversation-command-admission'
+import { shouldTriggerProactiveCompaction } from '../../../../shared/native-chat/native-chat-context-usage-summary'
 import { maybeQueueStructuredAgentSessionSend } from '../delivery/structured-agent-session-queued-messages'
 import { structuredAgentSessionCompactBody } from './structured-agent-session-command-turn'
+
+const proactiveCompactionCooldowns = new Map<string, number>()
+
+export function clearProactiveCompactionCooldownForTests(): void {
+  proactiveCompactionCooldowns.clear()
+}
+
+/** Triggers a background /compact when context usage crosses `PROACTIVE_COMPACT_PERCENTAGE` (75%),
+ *  debounced per session so back-to-back updates cannot re-compact immediately. */
+export async function maybeTriggerProactiveCompaction(input: {
+  sessionId: string
+  usage: { percentage: number }
+  triggerCompact: () => Promise<unknown>
+  markCompacted?: (sessionId: string) => void
+  cooldownMs?: number
+  now?: number
+}): Promise<boolean> {
+  if (!shouldTriggerProactiveCompaction(input.usage)) {
+    return false
+  }
+  const now = input.now ?? Date.now()
+  const cooldownMs = input.cooldownMs ?? 60_000
+  const lastAt = proactiveCompactionCooldowns.get(input.sessionId) ?? 0
+  if (now - lastAt < cooldownMs) {
+    return false
+  }
+  proactiveCompactionCooldowns.set(input.sessionId, now)
+  input.markCompacted?.(input.sessionId)
+  await input.triggerCompact()
+  return true
+}
 
 /** RPC success means handed over, not finished; queued commands answer immediately as cards. */
 export async function runStructuredCompaction(

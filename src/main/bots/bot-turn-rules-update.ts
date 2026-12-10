@@ -6,8 +6,8 @@ import type { StructuredAgentSessionTurnContextPlan } from '../native-chat/agent
 import { botTurnFingerprint as fingerprint } from './bot-turn-memory-update'
 import { botNameLine } from './bot-preamble'
 
-// Bumped when stored keys stop vouching for contexts; v2: resumed Claude kept its first prompt.
-const KEY_VERSION = 'v2'
+// Bumped when stored keys stop vouching for contexts; v3: thin core contract + compact deltas.
+const KEY_VERSION = 'v3'
 
 /** What an update sends: the launch prompt's name line, then the block. */
 const rulesText = ({ block, name }: { block: string; name: string }): string =>
@@ -76,12 +76,23 @@ export function withBotRulesUpdate(
   if (!send && rules.recorded === key) {
     return plan
   }
+  let rulesDelta: string | null = null
+  if (send) {
+    if (rules.rebuilt) {
+      // Agents that rebuild instructions on every start receive full Tools/Rules outside user-turn text;
+      // only announce a compact delta if the session previously held another key (e.g. a rename).
+      if (rules.held !== null) {
+        rulesDelta = `[Orca rules update: ${botNameLine(rules.name)} Updated Tools and Rules are active in your session instructions.]`
+      }
+    } else if (rules.held !== null) {
+      rulesDelta = `[Orca rules update: ${botNameLine(rules.name)} Tools and Rules updated (${KEY_VERSION}); use \`orca skills get orca-cli\` for detailed CLI docs.]`
+    } else {
+      rulesDelta = `${COPY}\n\n${rulesText(rules)}`
+    }
+  }
   return {
     ...plan,
-    text: [
-      ...(send ? [`${COPY}\n\n${rulesText(rules)}`] : []),
-      ...(plan?.text ? [plan.text] : [])
-    ].join('\n\n'),
+    text: [...(rulesDelta ? [rulesDelta] : []), ...(plan?.text ? [plan.text] : [])].join('\n\n'),
     instructionsKey: key,
     given: (receipt) => {
       plan?.given(receipt)

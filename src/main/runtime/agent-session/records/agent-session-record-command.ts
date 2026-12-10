@@ -1,4 +1,7 @@
-import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
+import type {
+  AgentSessionRecord,
+  BotTurnContextPersistedState
+} from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import type { AgentSessionOptionsReplacement } from '../../../../shared/agent-session/options/protocol/agent-session-options-replacement'
 import { withAcquiredAgentSessionAccount } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
 import {
@@ -74,6 +77,7 @@ export type AgentSessionRecordCommand =
       launched?: { key: string; rebuilt: boolean } | null
     }
   | { kind: 'instructions-key'; receipt: AgentSessionInstructionsReceipt }
+  | { kind: 'turn-context-state'; state: BotTurnContextPersistedState }
   | { kind: 'resume-point'; args: WithoutRecord<typeof reviseAgentSessionProviderResumePoint> }
   | {
       kind: 'release-surface'
@@ -174,6 +178,9 @@ export function applyAgentSessionRecordCommand(
       break
     case 'instructions-key':
       next = recordAgentSessionInstructionsKey(record, command.receipt)
+      break
+    case 'turn-context-state':
+      next = { ...record, turnContextState: command.state }
       break
     case 'resume-point':
       next = reviseAgentSessionProviderResumePoint({ ...command.args, record })
