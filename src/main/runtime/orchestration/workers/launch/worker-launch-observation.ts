@@ -33,7 +33,7 @@ export function workerLaunchModel(value: unknown): string | null {
   return parsed.success ? parsed.data.effective?.model || null : null
 }
 
-function startOptions(json: string): Record<string, unknown> {
+export function workerStartOptions(json: string): Record<string, unknown> {
   try {
     return object.parse(JSON.parse(json))
   } catch {
@@ -51,11 +51,11 @@ export function workerStartOptionsAgentValue(value: unknown): string | null {
 }
 
 export function workerStartOptionsAgent(json: string): string | null {
-  return workerStartOptionsAgentValue(startOptions(json))
+  return workerStartOptionsAgentValue(workerStartOptions(json))
 }
 
 export function workerStartOptionsModel(json: string | null | undefined): string | null {
-  const parsed = json ? object.safeParse(startOptions(json)) : null
+  const parsed = json ? object.safeParse(workerStartOptions(json)) : null
   if (!parsed?.success) {
     return null
   }

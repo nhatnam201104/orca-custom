@@ -14,7 +14,7 @@ function getUserDataDir(): string {
     return join(home, 'Library', 'Application Support', buildFolderName('Orca'))
   }
   if (platform() === 'win32') {
-    return join(process.env.APPDATA ?? home, buildFolderName('Orca'))
+    return join(process.env.APPDATA?.trim() || home, buildFolderName('Orca'))
   }
   return join(home, '.config', buildFolderName('Orca'))
 }

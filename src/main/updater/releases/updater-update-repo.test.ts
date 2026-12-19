@@ -54,13 +54,15 @@ describe('update repo substitution', () => {
     installElectronNetFake('stablyai/orca', 'v1.4.282')
     const channel = await import('../../../shared/updater/release-channel')
     const feed = await import('../updater-generic-feed-options')
-    const prerelease = await import('./updater-prerelease-feed')
+    const latest = await import('./updater-latest-stable-release')
 
     expect(channel.UPDATE_RELEASE_REPO).toBe('stablyai/orca')
     expect(feed.getReleaseFeedBaseUrl()).toBe(
       'https://github.com/stablyai/orca/releases/latest/download'
     )
-    await expect(prerelease.fetchLatestStableReleaseTag()).resolves.toBe('v1.4.282')
+    await expect(latest.fetchLatestStableReleaseTag('1.4.281')).resolves.toEqual({
+      tag: 'v1.4.282'
+    })
     expect(requestedUrls[0]).toBe('https://github.com/stablyai/orca/releases/latest')
   })
 
@@ -70,7 +72,7 @@ describe('update repo substitution', () => {
     const channel = await import('../../../shared/updater/release-channel')
     const feed = await import('../updater-generic-feed-options')
     const readiness = await import('./updater-release-readiness')
-    const prerelease = await import('./updater-prerelease-feed')
+    const latest = await import('./updater-latest-stable-release')
 
     expect(channel.UPDATE_RELEASE_REPO).toBe(MSW_REPO)
     expect(channel.getReleaseRepoForChannel('stable')).toBe(MSW_REPO)
@@ -85,7 +87,9 @@ describe('update repo substitution', () => {
     )
 
     // The stable-release probe resolves the custom repo's /releases/latest redirect and checks its own assets.
-    await expect(prerelease.fetchLatestStableReleaseTag()).resolves.toBe('v1.4.28100')
+    await expect(latest.fetchLatestStableReleaseTag('1.4.281')).resolves.toEqual({
+      tag: 'v1.4.28100'
+    })
     expect(requestedUrls[0]).toBe(`https://github.com/${MSW_REPO}/releases/latest`)
     expect(requestedUrls.filter((url) => url.includes('stablyai'))).toEqual([])
     expect(
@@ -98,8 +102,8 @@ describe('update repo substitution', () => {
   it('does not accept a latest-release redirect that points at another repo', async () => {
     vi.stubGlobal('ORCA_UPDATE_REPO', MSW_REPO)
     installElectronNetFake('stablyai/orca', 'v1.4.282')
-    const prerelease = await import('./updater-prerelease-feed')
+    const latest = await import('./updater-latest-stable-release')
 
-    await expect(prerelease.fetchLatestStableReleaseTag()).resolves.toBeNull()
+    await expect(latest.fetchLatestStableReleaseTag('1.4.281')).resolves.toEqual({ tag: null })
   })
 })

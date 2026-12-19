@@ -1,100 +1,38 @@
+import { dirname } from 'node:path'
 import { GitCommandTimeoutError } from '../../../../shared/git/commands/git-command-timeout'
 import { readGitCommandFailureText } from '../../../../shared/git/commands/git-command-failure-text'
-import { resolveWorktreeAddBaseRef } from '../../../../shared/worktree/base-refs/base-ref'
-import type { LocalBaseRefRefreshResult } from '../../../../shared/worktree/base-refs/base-ref-drift-types'
-import { windowsLongPathGitArgs } from '../../../../shared/git/compatibility/windows-long-path-git-args'
-import { checkoutWorkersGitArgs } from './checkout-workers-git-args'
+import { assertNoPendingWorktreeRemovalConflict } from '../../../workspaces/removal/worktree-removal-table'
+import { invalidateWslLinkedWorktreeGitRouting } from '../../command-runner/host-routing/wsl-linked-worktree-git-routing'
 import { withRepoRefMaintenancePaused } from '../../refs/maintenance/local-repo-ref-maintenance'
-import { gitExecFileAsync } from '../../command-runner/git-exec-file'
+import { runWithGitReadCacheInvalidation } from '../../source-control/git-read-cache-invalidation'
+import { bumpWorktreeScanGeneration } from '../catalog/worktree-scan-cache'
+import {
+  worktreeAddTimeoutMessage,
+  type AddWorktreeOptions,
+  type AddWorktreeResult
+} from '../worktree-operation-options'
+import { checkoutWorkersGitArgs } from './checkout-workers-git-args'
+import { supportsGitHookRun } from './git-hook-run-support'
 import {
   configurePushAutoSetupRemote,
   persistWorktreeCreationBase,
-  trackSameNameRemoteBase
-} from './worktree-post-create-config'
-import { runWithGitReadCacheInvalidation } from '../../source-control/git-read-cache-invalidation'
-import { invalidateWslLinkedWorktreeGitRouting } from '../../command-runner/host-routing/wsl-linked-worktree-git-routing'
-import {
-  fastForwardCheckedOutLocalBaseAfterCreate,
-  getLocalBaseRefUpdateSuggestionForWorktreeCreate,
-  refreshLocalBaseRefForWorktreeCreate
-} from './worktree-base-refresh'
-import { parseRemoteTrackingLocalBaseRef } from './remote-tracking-local-base-ref'
-import { resolveWorktreeBaseCommitOid } from './worktree-base-ref-probe'
-import type { AddWorktreeOptions, AddWorktreeResult } from '../worktree-operation-options'
-import {
-  gitExecOptions,
-  resolveWorktreeAddTimeoutMs,
-  worktreeAddTimeoutMessage
-} from '../worktree-operation-options'
-import { bumpWorktreeScanGeneration } from '../catalog/worktree-scan-cache'
-import { assertNoPendingWorktreeRemovalConflict } from '../../../workspaces/removal/worktree-removal-table'
+  resolveWorktreeAddBaseContext,
+  trackSameNameRemoteBase,
+  type WorktreeAddBaseContext
+} from './worktree-add-base-config'
+import { runWorktreeAddWithMissingRegistrationRecovery } from './worktree-add-missing-registration'
+import { formatWorktreeStartPoint } from './worktree-base-ref-probe'
 import { createWorktreeCheckoutProgressReader } from './worktree-checkout-progress'
+import { addWorktreeWithCowTemplate } from './worktree-cow-add'
+import { getReadyCowTemplate } from './worktree-cow-template'
 
-export type WorktreeAddBaseContext = Pick<AddWorktreeResult, 'localBaseRefUpdateSuggestion'> & {
-  effectiveBase: string
-  effectiveBaseOid?: string
-  /** Never rejects; refresh can overlap creation from the remote-tracking commit. */
-  pendingLocalBaseRefRefresh?: Promise<LocalBaseRefRefreshResult | undefined>
-  /** Call once the create succeeded; updates a checked-out base in the background. */
-  updateCheckedOutLocalBase?: () => void
-}
-
-export async function resolveWorktreeAddBaseContext(
-  repoPath: string,
-  baseBranch: string,
-  refreshLocalBaseRef: boolean,
-  options: AddWorktreeOptions,
-  createdBranch: string
-): Promise<WorktreeAddBaseContext> {
-  let effectiveBaseOid: string | null = null
-  const effectiveBase = await resolveWorktreeAddBaseRef(baseBranch, async (qualifiedRef) => {
-    effectiveBaseOid = await resolveWorktreeBaseCommitOid(repoPath, qualifiedRef, options)
-    return effectiveBaseOid !== null
-  })
-  // -b rejects existing branches; refreshing the branch it creates would race its own ref write.
-  const createsLocalBaseBranch =
-    parseRemoteTrackingLocalBaseRef(baseBranch, effectiveBase, options.remoteTrackingBase)
-      ?.localBranch === createdBranch
-  const pendingLocalBaseRefRefresh =
-    refreshLocalBaseRef && !createsLocalBaseBranch
-      ? refreshLocalBaseRefForWorktreeCreate(
-          repoPath,
-          baseBranch,
-          effectiveBase,
-          options.remoteTrackingBase,
-          options
-        ).catch((error: unknown) => {
-          // An advisory refresh must not fail a checkout that may already have succeeded.
-          console.warn('addWorktree: local base ref refresh failed unexpectedly', error)
-          return undefined
-        })
-      : undefined
-  const localBaseRefUpdateSuggestion =
-    !refreshLocalBaseRef && options.suggestLocalBaseRefUpdate
-      ? await getLocalBaseRefUpdateSuggestionForWorktreeCreate(
-          repoPath,
-          baseBranch,
-          effectiveBase,
-          options.remoteTrackingBase,
-          options
-        )
-      : undefined
-  return {
-    effectiveBase,
-    // Refresh/suggestion work can span ref changes; only reuse the immediate resolution probe.
-    ...(!refreshLocalBaseRef && !options.suggestLocalBaseRefUpdate && effectiveBaseOid
-      ? { effectiveBaseOid }
-      : {}),
-    ...(pendingLocalBaseRefRefresh
-      ? {
-          pendingLocalBaseRefRefresh,
-          updateCheckedOutLocalBase: () =>
-            fastForwardCheckedOutLocalBaseAfterCreate(repoPath, baseBranch, effectiveBase, options)
-        }
-      : {}),
-    ...(localBaseRefUpdateSuggestion ? { localBaseRefUpdateSuggestion } : {})
-  }
-}
+export {
+  configurePushAutoSetupRemote,
+  persistWorktreeCreationBase,
+  resolveWorktreeAddBaseContext,
+  trackSameNameRemoteBase,
+  type WorktreeAddBaseContext
+} from './worktree-add-base-config'
 
 type AddWorktreeOutcome = { result: AddWorktreeResult; updateCheckedOutLocalBase?: () => void }
 
@@ -109,30 +47,14 @@ export async function addWorktree(
 
 /** For callers with checkout work left: they start the checked-out base update once it is done. */
 export async function addWorktreeDeferringLocalBaseUpdate(
-  repoPath: string,
-  worktreePath: string,
-  branch: string,
-  baseBranch?: string,
-  refreshLocalBaseRef = false,
-  noCheckout = false,
-  options: AddWorktreeOptions = {}
+  ...args: Parameters<typeof performAddWorktree>
 ): Promise<AddWorktreeOutcome> {
   try {
     return await withRepoRefMaintenancePaused('worktree-add', () =>
-      runWithGitReadCacheInvalidation(() =>
-        performAddWorktree(
-          repoPath,
-          worktreePath,
-          branch,
-          baseBranch,
-          refreshLocalBaseRef,
-          noCheckout,
-          options
-        )
-      )
+      runWithGitReadCacheInvalidation(() => performAddWorktree(...args))
     )
   } finally {
-    bumpWorktreeScanGeneration(repoPath)
+    bumpWorktreeScanGeneration(args[0])
   }
 }
 
@@ -148,7 +70,8 @@ async function performAddWorktree(
   // Wait for background removal ownership to end before reusing its path or branch.
   assertNoPendingWorktreeRemovalConflict(repoPath, { worktreePath, branch })
   let baseContext: WorktreeAddBaseContext | undefined
-  const args = [...windowsLongPathGitArgs(repoPath), 'worktree', 'add']
+  let startPoint: string | undefined
+  const args = ['worktree', 'add']
   let effectiveBase: string | undefined
   if (options.trackRemoteBranch && !baseBranch) {
     throw new Error('Reuse branch requires a remote-tracking ref when the local branch is missing.')
@@ -183,7 +106,9 @@ async function performAddWorktree(
           'Reuse branch requires a remote-tracking ref when the local branch is missing.'
         )
       }
-      args.push(effectiveBase)
+      // Pin probed or literal full commit OIDs with ^{commit} so an OID-named tag cannot hijack worktree add.
+      startPoint = formatWorktreeStartPoint(effectiveBase, baseContext.effectiveBaseOid)
+      args.push(startPoint)
     }
   }
   // Read Git's existing stderr meter without requesting extra progress output.
@@ -191,14 +116,36 @@ async function performAddWorktree(
     options.onCheckoutProgress && !noCheckout
       ? createWorktreeCheckoutProgressReader(options.onCheckoutProgress)
       : null
+  const workspaceRoot = dirname(worktreePath)
+  const useCowTemplate =
+    !noCheckout &&
+    getReadyCowTemplate(repoPath, workspaceRoot) !== null &&
+    (await supportsGitHookRun(repoPath, options))
+
   try {
-    await gitExecFileAsync([...(await checkoutWorkersArgs), ...args], {
-      ...gitExecOptions(repoPath, options),
-      ...(!noCheckout ? { admissionClass: 'checkout' as const } : {}),
-      // Resolve per call so later environment overrides take effect.
-      timeout: resolveWorktreeAddTimeoutMs(),
-      ...(checkoutProgress ? { onStderr: checkoutProgress.read } : {})
-    })
+    await (useCowTemplate
+      ? addWorktreeWithCowTemplate({
+          repoPath,
+          workspaceRoot,
+          worktreePath,
+          branch,
+          base: baseContext ? { ...baseContext, startPoint } : undefined,
+          gitAddArgs: args,
+          checkoutWorkersArgs,
+          ...(checkoutProgress ? { onCheckoutStderr: checkoutProgress.read } : {}),
+          options
+        })
+      : runWorktreeAddWithMissingRegistrationRecovery({
+          repoPath,
+          worktreePath,
+          branch,
+          base: baseContext ? { ...baseContext, startPoint } : undefined,
+          addArgs: args,
+          checkoutWorkersArgs,
+          noCheckout,
+          options,
+          onStderr: checkoutProgress?.read
+        }))
   } catch (error) {
     // Settle the refresh before leaving the caller's maintenance pause on failure.
     await baseContext?.pendingLocalBaseRefRefresh
@@ -245,7 +192,7 @@ async function performAddWorktree(
   // Git >= 2.37 can set an upstream on first push; --local intentionally writes shared repo config.
   await configurePushAutoSetupRemote(worktreePath, options)
   const localBaseRefRefresh = await baseContext?.pendingLocalBaseRefRefresh
-  const localBaseRefUpdateSuggestion = baseContext?.localBaseRefUpdateSuggestion
+  const { localBaseRefUpdateSuggestion } = baseContext ?? {}
   return {
     result: {
       ...(localBaseRefRefresh ? { localBaseRefRefresh } : {}),
