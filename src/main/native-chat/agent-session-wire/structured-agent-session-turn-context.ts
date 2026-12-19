@@ -62,6 +62,8 @@ export type StructuredAgentSessionTurnContext = {
   dispose?: () => void
   /** A turn was observed running (including provider wake-ups that did not arrive via handover). */
   turnRunning?: (sessionId: string) => void
+  /** Clears cached turn-context fingerprints after provider compaction so deltas stay accurate. */
+  markCompacted?: (sessionId: string) => void
   /** A turn in this conversation ended, whoever started it; `readItems` reads its journal. */
   turnEnded?: (
     sessionId: string,

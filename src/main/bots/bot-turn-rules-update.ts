@@ -5,10 +5,10 @@
 import type { BotAgent } from '../../shared/bot-types'
 import type { StructuredAgentSessionTurnContextPlan } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
 import { botTurnFingerprint as fingerprint } from './bot-turn-memory-update'
-import { botNameLine } from './bot-preamble'
+import { botNameLine, type BotPreambleScope } from './bot-preamble'
 
-// Bumped when stored keys stop vouching for contexts; v2: resumed Claude kept its first prompt.
-const KEY_VERSION = 'v2'
+// Bumped when stored keys stop vouching for contexts; v3: thin core contract + compact deltas.
+const KEY_VERSION = 'v3'
 
 /** What an update sends: the launch prompt's name line, then the block. */
 const rulesText = ({ block, name }: { block: string; name: string }): string =>
@@ -27,6 +27,8 @@ export type BotLaunchedRules = {
   block: string
   /** Session provider so dynamic host-setting rules refresh on the next turn of running chats. */
   agent?: BotAgent
+  /** Preamble scope (default, group, background) so refreshes keep the session's compact block. */
+  scope?: BotPreambleScope
   /** The bot's name the launch prompt states. */
   name: string
   /** Whether the launch gave the agent `block` (a fresh context, or one that rebuilds its prompt). */
@@ -40,6 +42,7 @@ export type BotLaunchedRules = {
 export type BotTurnRules = {
   block: string
   agent?: BotAgent
+  scope?: BotPreambleScope
   /** The bot's name as of the latest turn, or the launch's. */
   name: string
   /** The key the agent holds, as far as Orca knows; null: unknown, so the next turn sends it. */
@@ -50,10 +53,11 @@ export type BotTurnRules = {
 }
 
 export function botLaunchedTurnRules(launch: BotLaunchedRules): BotTurnRules {
-  const { block, agent, name, delivered, recorded, rebuilt } = launch
+  const { block, agent, scope, name, delivered, recorded, rebuilt } = launch
   return {
     block,
     ...(agent ? { agent } : {}),
+    ...(scope ? { scope } : {}),
     name,
     held: delivered ? botRulesKey(launch) : recorded,
     recorded,
@@ -87,12 +91,21 @@ export function withBotRulesUpdate(
   if (!send && rules.recorded === key) {
     return plan
   }
+  let rulesDelta: string | null = null
+  if (send) {
+    if (rules.rebuilt) {
+      // Agents that rebuild instructions on every start receive full Tools/Rules outside user-turn text;
+      // only announce a compact delta if the session previously held another key (e.g. a rename).
+      if (rules.held !== null) {
+        rulesDelta = `[Orca rules update: ${botNameLine(rules.name)} Updated Tools and Rules are active in your session instructions.]`
+      }
+    } else {
+      rulesDelta = `${COPY}\n\n${rulesText(rules)}`
+    }
+  }
   return {
     ...plan,
-    text: [
-      ...(send ? [`${COPY}\n\n${rulesText(rules)}`] : []),
-      ...(plan?.text ? [plan.text] : [])
-    ].join('\n\n'),
+    text: [...(rulesDelta ? [rulesDelta] : []), ...(plan?.text ? [plan.text] : [])].join('\n\n'),
     instructionsKey: key,
     given: (receipt) => {
       plan?.given(receipt)

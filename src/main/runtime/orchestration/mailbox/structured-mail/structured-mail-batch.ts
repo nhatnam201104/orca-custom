@@ -12,7 +12,11 @@ import {
   formatMessageBannerWithContent,
   formatMessagePointer
 } from '../formatting/message-formatting'
-import { structuredAgentSessionBlocksTooLarge } from '../../../../../shared/rpc-contract/structured-agent-session/structured-agent-session-message-params'
+import {
+  MAX_PROMPT_BYTES,
+  structuredAgentSessionBlocksByteLength,
+  structuredAgentSessionBlocksTooLarge
+} from '../../../../../shared/rpc-contract/structured-agent-session/structured-agent-session-message-params'
 import { botItemMailImageBlocks } from './bot-item-mail-images'
 import {
   structuredMailBatchSource,
@@ -97,6 +101,7 @@ export function structuredMailBatchMessage(
   }
   const { from } = batchSource
   let text = `[Orca: ${members.length} messages, oldest first; a later message from the same sender may supersede an earlier one.]`
+  let clippedBytes = 0
   const contents = members.map(({ message, followUp, reportItem }) => {
     const formatted = formatMessageBannerWithContent(message, {
       cliCommand: input.cliCommand,
@@ -104,6 +109,26 @@ export function structuredMailBatchMessage(
       peerMail: input.db,
       reportItem: reportItem ?? undefined
     })
+    if (formatted.content.body) {
+      const renderedBody = formatted.text.slice(
+        formatted.content.body[0],
+        formatted.content.body[1]
+      )
+      clippedBytes += Math.max(
+        0,
+        Buffer.byteLength(message.body, 'utf8') - Buffer.byteLength(renderedBody, 'utf8')
+      )
+    }
+    if (message.payload && formatted.content.payload) {
+      const renderedPayload = formatted.text.slice(
+        formatted.content.payload[0],
+        formatted.content.payload[1]
+      )
+      clippedBytes += Math.max(
+        0,
+        Buffer.byteLength(message.payload, 'utf8') - Buffer.byteLength(renderedPayload, 'utf8')
+      )
+    }
     const offset = text.length + 2
     text = `${text}\n\n${formatted.text}`
     const shift = (range: readonly [number, number] | undefined) =>
@@ -117,7 +142,10 @@ export function structuredMailBatchMessage(
   })
   // The fullest note that fits; item mail only folds with item mail, so the first member's sender stands for all.
   const blocks = withConversationNotes(text, from, input, members[0]!.message.from_handle).find(
-    (noted) => !structuredAgentSessionBlocksTooLarge(noted)
+    (noted) =>
+      !structuredAgentSessionBlocksTooLarge(noted) &&
+      (clippedBytes === 0 ||
+        structuredAgentSessionBlocksByteLength(noted) + clippedBytes <= MAX_PROMPT_BYTES)
   )
   if (!blocks) {
     input.onSplitSources?.(batchSource.memberSources(), 'size')

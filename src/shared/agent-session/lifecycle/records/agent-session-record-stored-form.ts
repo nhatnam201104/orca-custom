@@ -12,7 +12,11 @@ import {
 } from '../provider-handles/agent-session-provider-handle'
 import { isAgentSessionLastTurn } from './agent-session-last-turn'
 import type { AgentSessionDeathEvidence } from '../leases/agent-session-death-evidence'
-import type { AgentSessionBotContextKeys, AgentSessionRecord } from '../agent-session-record'
+import type {
+  AgentSessionBotContextKeys,
+  AgentSessionRecord,
+  BotTurnContextPersistedState
+} from '../agent-session-record'
 
 // Older builds accept only exit-observed, pid-absent and identity-mismatch and set aside any other
 // row, so a delivered kill is stored as the absent pid their restart probe would itself record.
@@ -66,6 +70,31 @@ function decodeBotContextKeys(value: unknown): AgentSessionBotContextKeys | unde
   return Object.keys(out).length > 0 ? out : undefined
 }
 
+function isValidFingerprintOrNull(value: unknown): value is string | null | undefined {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === 'string' && value.length > 0 && value.length <= 128)
+  )
+}
+
+function isValidTurnContextState(value: unknown): value is BotTurnContextPersistedState {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+  const updatedAt: unknown = Reflect.get(value, 'updatedAt')
+  const compacted: unknown = Reflect.get(value, 'compacted')
+  return (
+    typeof updatedAt === 'number' &&
+    Number.isFinite(updatedAt) &&
+    (compacted === undefined || typeof compacted === 'boolean') &&
+    isValidFingerprintOrNull(Reflect.get(value, 'soul')) &&
+    isValidFingerprintOrNull(Reflect.get(value, 'memory')) &&
+    isValidFingerprintOrNull(Reflect.get(value, 'skills')) &&
+    isValidFingerprintOrNull(Reflect.get(value, 'recentChats'))
+  )
+}
+
 /** Report decode changes needing writeback; handle encoding alone is unchanged across builds and needs none. */
 export function decodePersistedAgentSessionRecord<L extends PersistedAgentSessionObservationLease>(
   record: Omit<PersistedAgentSessionRecord, 'lease'> & { lease: L }
@@ -82,6 +111,7 @@ export function decodePersistedAgentSessionRecord<L extends PersistedAgentSessio
     lastTurn,
     instructionsKey,
     botContextKeys: rawContextKeys,
+    turnContextState,
     asyncQuestionsSkippedThrough: skipped,
     pendingProviderSwitch: _retiredPendingProviderSwitch,
     ...rest
@@ -91,6 +121,7 @@ export function decodePersistedAgentSessionRecord<L extends PersistedAgentSessio
     typeof reopenedAt === 'number' && Number.isFinite(reopenedAt) && reopenedAt > 0
   const validKey = isKey(instructionsKey)
   const botContextKeys = decodeBotContextKeys(rawContextKeys)
+  const validTurnContextState = isValidTurnContextState(turnContextState)
   const lease = normalizeLegacyHandoffLease(record.lease)
   return {
     record: {
@@ -99,6 +130,7 @@ export function decodePersistedAgentSessionRecord<L extends PersistedAgentSessio
       ...(validReopen ? { reopenedAt } : {}),
       ...(validKey ? { instructionsKey } : {}),
       ...(botContextKeys ? { botContextKeys } : {}),
+      ...(validTurnContextState ? { turnContextState } : {}),
       ...(isAgentSessionLastTurn(lastTurn) ? { lastTurn } : {}),
       ...(typeof skipped === 'string' && skipped ? { asyncQuestionsSkippedThrough: skipped } : {}),
       providerHandleChain,
@@ -110,6 +142,7 @@ export function decodePersistedAgentSessionRecord<L extends PersistedAgentSessio
       (reopenedAt !== undefined && !validReopen) ||
       (instructionsKey !== undefined && !validKey) ||
       (rawContextKeys !== undefined && botContextKeys === undefined) ||
+      (turnContextState !== undefined && !validTurnContextState) ||
       Object.hasOwn(record, 'pendingProviderSwitch')
   }
 }

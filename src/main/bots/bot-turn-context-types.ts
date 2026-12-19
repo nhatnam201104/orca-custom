@@ -1,4 +1,7 @@
-import type { AgentSessionBotContextKeys } from '../../shared/agent-session/lifecycle/agent-session-record'
+import type {
+  AgentSessionBotContextKeys,
+  BotTurnContextPersistedState
+} from '../../shared/agent-session/lifecycle/agent-session-record'
 import type {
   StructuredAgentSessionTurnContext,
   TurnEndedRows
@@ -8,7 +11,7 @@ import type { BotLaunchedRules } from './bot-turn-rules-update'
 
 export type BotTurnContext = StructuredAgentSessionTurnContext & {
   /** The session's agent started; `delivered` when its instructions carried these files, `resumed`
-   *  when it carries on its earlier conversation. */
+   * when it carries on its earlier conversation. */
   launched: (
     sessionId: string,
     botId: string,
@@ -17,10 +20,13 @@ export type BotTurnContext = StructuredAgentSessionTurnContext & {
     delivered: boolean,
     rules: BotLaunchedRules,
     resumed: boolean,
-    recordedKeys?: AgentSessionBotContextKeys
+    recordedKeys?: AgentSessionBotContextKeys,
+    persisted?: BotTurnContextPersistedState | null
   ) => void
   /** The launch's linked-skills section; `delivered` when its instructions carried it. */
   linkedSkillsLaunched: (sessionId: string, section: string | null, delivered: boolean) => void
+  /** Clears confirmed context fingerprints after provider compaction so changed files can re-sync if needed. */
+  markCompacted?: (sessionId: string) => void
 }
 
 export type BotFirstRun = {

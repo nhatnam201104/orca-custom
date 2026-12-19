@@ -274,6 +274,7 @@ PROMPT_COMMAND='printf "PROMPT_REMATCH:<%s>\\n" "\${BASH_REMATCH[1]-unset}"'
 
   itWithBash('hides legacy dispatcher commands from a chained DEBUG trap', () => {
     const profile = [
+      'unset PROMPT_COMMAND',
       '__bp_preexec() { [[ -n "${__bp_armed:-}" ]] || return; __bp_armed=""; printf \'PROMPT_PREEXEC:<%s>\\n\' "$BASH_COMMAND"; }',
       "trap '__bp_preexec' DEBUG",
       '__bp_arm() { __bp_armed=1; }',
@@ -380,6 +381,7 @@ PROMPT_COMMAND='printf "PROMPT_REMATCH:<%s>\\n" "\${BASH_REMATCH[1]-unset}"'
     '  __bp_interactive_mode',
     '}',
     '__bp_install_string=$\'__bp_trap_string="$(trap -p DEBUG)"\\ntrap - DEBUG\\n__bp_install\'',
+    'unset PROMPT_COMMAND',
     'PROMPT_COMMAND="$__bp_install_string"'
   ].join('\n')
   itWithBash.each(

@@ -14,6 +14,7 @@ import {
 } from '../../../shared/agent-session/lifecycle/stopping/agent-session-stopped-history'
 import type { AgentJournalTurnScope } from '../../../shared/agent-session/journal/agent-session-journal-turn-scope'
 import type { AgentSessionHandoverContext } from './host/structured-agent-session-host-types'
+import { applyPromptBudgetGate } from '../../../shared/agent-session/requests/agent-session-context-budget'
 import { agentSessionInstructionsContext } from '../../runtime/agent-session/records/agent-session-instructions-receipt'
 import type { BoundedMap } from '../../../shared/collections/bounded-map'
 import type { AutomationResultNote } from '../../../shared/bots/bot-automation-result-note'
@@ -107,6 +108,7 @@ export function structuredAgentSessionRideAlong(
       context = record ? agentSessionInstructionsContext(record) : null
       held = record ? (record.instructionsKey ?? null) : undefined
       compactionGen = ctx.turnContext?.compactionGeneration?.(ctx.sessionId) ?? 0
+      const groupMember = isBotGroupMemberSession(ctx.sessionId)
       const [read, named] = await Promise.all([
         readPlan(scope, personal),
         agentSessionSendDeliversStoppedHistory(personal, body)
@@ -115,8 +117,12 @@ export function structuredAgentSessionRideAlong(
       ])
       plan = read
       mentions = named ?? null
-      results = await carriedAutomationResults(ctx.journal, scope, submission, personal, body)
-      await markAutomationResultsRead(ctx.journal, results, submission.clientMessageId, fence)
+      results = groupMember
+        ? []
+        : await carriedAutomationResults(ctx.journal, scope, submission, personal, body)
+      if (results.length > 0) {
+        await markAutomationResultsRead(ctx.journal, results, submission.clientMessageId, fence)
+      }
     },
     prepareCatchUp: async (signal) => {
       if (!replacementTarget || signal?.aborted) {
@@ -154,23 +160,32 @@ export function structuredAgentSessionRideAlong(
           : body.memorySource && !body.origin && !body.from
             ? '[Orca sent this background update. No person sent a new message.]'
             : null
+      const rideParts = [...(text ? [text] : []), ...automationResultsRideAlong(results)]
+      const allParts = [...rideParts, ...(mentions ? [mentions] : [])]
+      const gated = applyPromptBudgetGate(sent, allParts)
+      const mentionsUsed = mentions ? gated.parts.at(-1) || null : null
+      const mainParts = (mentions ? gated.parts.slice(0, -1) : gated.parts).filter(Boolean)
+      const baseBody = gated.body
       const ahead = [
         handoff,
         catchUp?.text,
-        mentions,
+        mentionsUsed,
         source && !isPromptCommand(body) ? source : null
       ].filter((part): part is string => !!part)
       if (!carried && text) {
+        if (mainParts.length === 0) {
+          return prepend(baseBody, ahead)
+        }
         // One context block ahead of the words: merging them would glue it on with a single `\n`.
         return {
-          ...sent,
-          blocks: [{ type: 'text', text: [...ahead, text].join('\n\n') }, ...sent.blocks]
+          ...baseBody,
+          blocks: [
+            { type: 'text', text: [...ahead, ...mainParts].join('\n\n') },
+            ...baseBody.blocks
+          ]
         }
       }
-      return prepend(
-        withRideAlong(sent, [...(text ? [text] : []), ...automationResultsRideAlong(results)]),
-        ahead
-      )
+      return prepend(withRideAlong(baseBody, mainParts), ahead)
     },
     taken: async (fence) => {
       if (catchUp) {

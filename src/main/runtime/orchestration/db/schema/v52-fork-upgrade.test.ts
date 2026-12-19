@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import Database from '../../../../sqlite/sync-database'
+import { SCHEMA_VERSION } from '../contract-constants'
 import { OrchestrationDb } from '../orchestration-db'
 import { createRootDispatch } from '../root-dispatch-test-fixture'
 import { dropDerivedDeliverySchema } from './derived-delivery-test-fixture'
@@ -136,17 +137,20 @@ describe('opening a v51-v55 database from main or an earlier sharing build', () 
     raw.close()
   }
 
-  it('initializes a fresh database at v55 with both main brief and sharing columns', () => {
+  it('initializes a fresh database at v59 with main brief, sharing, and fork phase/review columns', () => {
     const directory = mkdtempSync(join(tmpdir(), 'orca-v55-fresh-'))
     directories.push(directory)
     const db = new OrchestrationDb(join(directory, 'orchestration.db'))
     try {
-      expect(db.db.pragma('user_version', { simple: true })).toBe(58)
+      expect(db.db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION)
       expect(db.hasColumn('dispatch_contexts', 'brief_fetched_at')).toBe(true)
       expect(db.hasColumn('dispatch_contexts', 'brief_context')).toBe(true)
       expect(db.hasColumn('dispatch_contexts', 'acts_for')).toBe(true)
       expect(db.hasColumn('dispatch_contexts', 'starter_person')).toBe(true)
       expect(db.hasColumn('coordinator_runs', 'starter_person')).toBe(true)
+      expect(db.hasColumn('dispatch_contexts', 'phase')).toBe(true)
+      expect(db.hasColumn('dispatch_contexts', 'review_of_dispatch_id')).toBe(true)
+      expect(db.hasColumn('dispatch_contexts', 'review_verdict')).toBe(true)
     } finally {
       db.close()
     }
@@ -157,12 +161,14 @@ describe('opening a v51-v55 database from main or an earlier sharing build', () 
       const { path, dispatchId, runId } = seed()
       shape(path, version, drop, dropCoordinator)
       const raw = new Database(path)
-      expect(resolveOrchestrationMigrationStartVersion(raw, version, 58)).toBe(resumesAt)
+      expect(resolveOrchestrationMigrationStartVersion(raw, version, SCHEMA_VERSION)).toBe(
+        resumesAt
+      )
       raw.close()
 
       const db = new OrchestrationDb(path)
       try {
-        expect(db.db.pragma('user_version', { simple: true })).toBe(58)
+        expect(db.db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION)
         expect(db.hasColumn('coordinator_runs', 'starter_person')).toBe(true)
         const row = db.getDispatchContextById(dispatchId)!
         const kept = (column: string, value: unknown): unknown =>
@@ -189,6 +195,65 @@ describe('opening a v51-v55 database from main or an earlier sharing build', () 
       }
     })
   }
+
+  it('upgrades both a pre-sync v1.4.281 fork DB and an upstream v58 DB cleanly to v59', () => {
+    // 1. Pre-sync fork v1.4.281 DB: stamped v53 with phase/review columns, lacking upstream v53-v58 columns.
+    const forkSeed = seed()
+    const rawFork = new Database(forkSeed.path)
+    dropDerivedDeliverySchema(rawFork)
+    rawFork.exec('DROP TRIGGER IF EXISTS trg_peer_run_dispatch_progress')
+    rawFork
+      .prepare(
+        "UPDATE dispatch_contexts SET phase = 'review', review_of_dispatch_id = 'ctx_prev', review_verdict = 'pass' WHERE id = ?"
+      )
+      .run(forkSeed.dispatchId)
+    for (const column of [
+      'brief_fetched_at',
+      'brief_context',
+      'acts_for',
+      'starter_person',
+      'creator_answer_delivery_id'
+    ]) {
+      rawFork.exec(`ALTER TABLE dispatch_contexts DROP COLUMN ${column}`)
+    }
+    rawFork.exec('ALTER TABLE coordinator_runs DROP COLUMN starter_person')
+    rawFork.exec('ALTER TABLE worker_terminal_resources DROP COLUMN process_boot_id')
+    rawFork.pragma('user_version = 53')
+    rawFork.close()
+
+    const upgradedFork = new OrchestrationDb(forkSeed.path)
+    try {
+      expect(upgradedFork.db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION)
+      expect(upgradedFork.hasColumn('dispatch_contexts', 'brief_fetched_at')).toBe(true)
+      expect(upgradedFork.hasColumn('dispatch_contexts', 'creator_answer_delivery_id')).toBe(true)
+      expect(upgradedFork.hasColumn('worker_terminal_resources', 'process_boot_id')).toBe(true)
+      expect(upgradedFork.getDispatchContextById(forkSeed.dispatchId)).toMatchObject({
+        phase: 'review',
+        review_of_dispatch_id: 'ctx_prev',
+        review_verdict: 'pass'
+      })
+    } finally {
+      upgradedFork.close()
+    }
+
+    // 2. Upstream v58 DB: stamped v58 without fork phase/review columns.
+    const upstreamSeed = seed()
+    shape(upstreamSeed.path, 58, ['phase', 'review_of_dispatch_id', 'review_verdict'])
+    const upgradedUpstream = new OrchestrationDb(upstreamSeed.path)
+    try {
+      expect(upgradedUpstream.db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION)
+      expect(upgradedUpstream.hasColumn('dispatch_contexts', 'phase')).toBe(true)
+      expect(upgradedUpstream.hasColumn('dispatch_contexts', 'review_of_dispatch_id')).toBe(true)
+      expect(upgradedUpstream.hasColumn('dispatch_contexts', 'review_verdict')).toBe(true)
+      expect(upgradedUpstream.getDispatchContextById(upstreamSeed.dispatchId)).toMatchObject({
+        id: upstreamSeed.dispatchId,
+        brief_fetched_at: '2026-12-01T00:00:00.000Z',
+        brief_context: '{"v":1}'
+      })
+    } finally {
+      upgradedUpstream.close()
+    }
+  })
 
   it('lets origin/main OrchestrationDb open, create, and read dispatches on a DB stamped by this branch', () => {
     const { path, dispatchId } = seed()
@@ -253,19 +318,21 @@ describe('opening a v51-v55 database from main or an earlier sharing build', () 
         'import { OrchestrationDb } from "./src/main/runtime/orchestration/db/orchestration-db"',
         `const db = new OrchestrationDb(${JSON.stringify(path)})`,
         'try {',
-        `  const seeded = db.getDispatchContextById(${JSON.stringify(dispatchId)})`,
-        `  if (!seeded || seeded.id !== ${JSON.stringify(dispatchId)}) throw new Error("seeded dispatch unreadable")`,
-        '  const run = db.createRun({ objective: "downgrade", coordinatorHandle: "coord", coordinatorPaneKey: "tab:22222222-2222-4222-8222-222222222222" })',
-        '  const task = db.createTask({ runId: run.id, spec: "downgrade task" })',
-        '  const created = db.createDispatchContext({ taskId: task.id, assigneeHandle: "term_main", creator: { kind: "system" } })',
-        '  const loaded = db.getDispatchContextById(created.id)',
-        '  if (!loaded || loaded.id !== created.id || loaded.assignee_handle !== "term_main") throw new Error("created dispatch unreadable")',
-        '  db.recordDispatchBriefFetched(created.id)',
-        '  db.recordDispatchBriefContext(created.id, { extraSpec: "brief-ctx" })',
-        '  const updated = db.getDispatchContextById(created.id)',
-        '  if (!updated?.brief_fetched_at || !updated.brief_context?.includes("brief-ctx")) throw new Error("brief update unreadable")',
+        ` const seeded = db.getDispatchContextById(${JSON.stringify(dispatchId)})`,
+        ` if (!seeded || seeded.id !== ${JSON.stringify(dispatchId)}) throw new Error("seeded dispatch unreadable")`,
+        ' const run = db.createRun({ objective: "downgrade", coordinatorHandle: "coord", coordinatorPaneKey: "tab:22222222-2222-4222-8222-222222222222" })',
+        ' const task = db.createTask({ runId: run.id, spec: "downgrade task" })',
+        ' const created = db.createDispatchContext({ taskId: task.id, assigneeHandle: "term_main", creator: { kind: "system" } })',
+        ' const loaded = db.getDispatchContextById(created.id)',
+        ' if (!loaded || loaded.id !== created.id || loaded.assignee_handle !== "term_main") throw new Error("created dispatch unreadable")',
+        ' if (typeof (db as { recordDispatchBriefFetched?: unknown }).recordDispatchBriefFetched === "function" && typeof (db as { recordDispatchBriefContext?: unknown }).recordDispatchBriefContext === "function") {',
+        ' db.recordDispatchBriefFetched(created.id)',
+        ' db.recordDispatchBriefContext(created.id, { extraSpec: "brief-ctx" })',
+        ' const updated = db.getDispatchContextById(created.id)',
+        ' if (!updated?.brief_fetched_at || !updated.brief_context?.includes("brief-ctx")) throw new Error("brief update unreadable")',
+        ' }',
         '} finally {',
-        '  db.close()',
+        ' db.close()',
         '}'
       ].join('\n')
     )

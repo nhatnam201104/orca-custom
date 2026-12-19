@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import Database from '../../../../sqlite/sync-database'
 import { testOrcaSessionId } from '../../../../../shared/agent-session/identity/orca-session-address-test-fixture'
+import { SCHEMA_VERSION } from '../contract-constants'
 import { OrchestrationDb } from '../orchestration-db'
 
 describe('v58 dispatch creator answer delivery ids', () => {
@@ -53,7 +54,7 @@ describe('v58 dispatch creator answer delivery ids', () => {
       const { path, dispatchId } = seedWithoutColumn(stamp)
       const db = new OrchestrationDb(path)
       try {
-        expect(db.db.pragma('user_version', { simple: true })).toBe(58)
+        expect(db.db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION)
         const row = db.getDispatchContextById(dispatchId)
         expect(row?.creator_turn_source).toBe('connector')
         expect(row?.creator_answer_delivery_id).toBeNull()
@@ -64,10 +65,11 @@ describe('v58 dispatch creator answer delivery ids', () => {
   }
 
   it('tolerates creator_answer_delivery_id missing on a database stamped ahead without downgrading user_version', () => {
-    const { path, dispatchId } = seedWithoutColumn(59)
+    const aheadVersion = SCHEMA_VERSION + 1
+    const { path, dispatchId } = seedWithoutColumn(aheadVersion)
     const db = new OrchestrationDb(path)
     try {
-      expect(db.db.pragma('user_version', { simple: true })).toBe(59)
+      expect(db.db.pragma('user_version', { simple: true })).toBe(aheadVersion)
       const row = db.getDispatchContextById(dispatchId)
       expect(row?.creator_turn_source).toBe('connector')
       expect(row?.creator_answer_delivery_id).toBeNull()

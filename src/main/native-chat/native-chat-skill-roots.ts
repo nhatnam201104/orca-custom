@@ -38,13 +38,24 @@ export const NO_LINKED_SKILLS: LinkedSkills = { root: null, projects: [] }
 /** A linked project's skills as a list names them. */
 export type LinkedSkillListing = Pick<LinkedSkillProject, 'name' | 'skills'>
 
-// Codex budgets its skill list at 2% of context; the whole index stays well under that.
-const INDEX_MAX_CHARS = 12_000
+// Codex budgets its skill list at 2% of context; keep the index compact (~2.5k chars).
+const INDEX_MAX_CHARS = 2_500
+const DESCRIPTION_MAX_CHARS = 64
 
-function skillIndex(projects: readonly LinkedSkillListing[]): string[] {
-  const lines = ['These are not loaded as your skills. When one fits, read its SKILL.md first:']
+function compactDescription(text: string): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  return clean.length > DESCRIPTION_MAX_CHARS
+    ? `${clean.slice(0, DESCRIPTION_MAX_CHARS - 1)}…`
+    : clean
+}
+
+function skillIndex(projects: readonly LinkedSkillListing[], maxChars = INDEX_MAX_CHARS): string[] {
+  const lines = [
+    'These are not loaded as your skills. Read the matching project skill SKILL.md when relevant:'
+  ]
+  const footerReserve = 36
   let size = lines[0]!.length
-  const fits = (line: string): boolean => size + line.length + 1 <= INDEX_MAX_CHARS
+  const fits = (line: string): boolean => size + line.length + 1 + footerReserve <= maxChars
   for (const [projectIndex, project] of projects.entries()) {
     const header = `- ${project.name}:`
     if (!fits(header)) {
@@ -54,7 +65,8 @@ function skillIndex(projects: readonly LinkedSkillListing[]): string[] {
     lines.push(header)
     size += header.length + 1
     for (const [index, skill] of project.skills.entries()) {
-      const line = `  - ${skill.name}: ${skill.description} → ${skill.skillFile}`
+      const desc = compactDescription(skill.description)
+      const line = desc ? `  - ${skill.name}: ${desc}` : `  - ${skill.name}`
       if (!fits(line)) {
         lines.push(`  - ${project.skills.length - index} more not listed`)
         size += 30
@@ -78,21 +90,31 @@ export function linkedSkillsSection(
     return null
   }
   const names = projects.map((project) => project.name).join(', ')
-  return [
+  const header = [
     '## Skills from linked projects',
     '',
-    `Skills from ${names}: use them to plan and drive that project's work; code work still goes to a worker in that project, which has them too; name the skill in the spec.`,
-    ...(named
-      ? [
-          '',
-          ...projects
-            .filter((project) => !unloaded.includes(project))
-            .map(
-              (project) =>
-                `- ${project.name}: ${project.skills.map((skill) => skill.name).join(', ')}`
-            )
-        ]
-      : []),
-    ...(unloaded.length > 0 ? ['', ...skillIndex(unloaded)] : [])
+    `Skills from ${names}: use them to plan/drive project work (code work goes to a worker).`
+  ]
+  const namedLines: string[] = []
+  if (named) {
+    let size = header.join('\n').length
+    for (const project of projects.filter((p) => !unloaded.includes(p))) {
+      const line = `- ${project.name}: ${project.skills.map((s) => s.name).join(', ')}`
+      if (size + line.length + 1 > INDEX_MAX_CHARS) {
+        const room = Math.max(0, INDEX_MAX_CHARS - size - 16)
+        if (room > 0) {
+          namedLines.push(`${line.slice(0, room)}… (more omitted)`)
+        }
+        break
+      }
+      namedLines.push(line)
+      size += line.length + 1
+    }
+  }
+  const prefix = [...header, ...(namedLines.length > 0 ? ['', ...namedLines] : [])]
+  const remainingBudget = Math.max(400, INDEX_MAX_CHARS - prefix.join('\n').length - 1)
+  return [
+    ...prefix,
+    ...(unloaded.length > 0 ? ['', ...skillIndex(unloaded, remainingBudget)] : [])
   ].join('\n')
 }

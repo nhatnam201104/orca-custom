@@ -1,5 +1,8 @@
 // What a bot chat's agent was given, as far as Orca knows: per session, in memory.
-import type { AgentSessionBotContextKeys } from '../../shared/agent-session/lifecycle/agent-session-record'
+import type {
+  AgentSessionBotContextKeys,
+  BotTurnContextPersistedState
+} from '../../shared/agent-session/lifecycle/agent-session-record'
 import { botContextNoteBody, type BotContextChange } from '../../shared/bots/bot-context-note'
 import type { BotMemoryTopics } from './bot-turn-memory-update'
 import {
@@ -62,7 +65,7 @@ export type BotTurnGiven = BotTurnSkills & {
 }
 
 /** What a launch gave its agent: the files when `delivered`, memory/ as the session's agent last saw
- *  it when `resumed` (so a topic edited while it was stopped is told), and nothing yet of turns. */
+ * it when `resumed` (so a topic edited while it was stopped is told), and restored persisted fingerprints across restarts. */
 export function launchedBotTurnGiven(launch: {
   botId: string
   folder: string
@@ -74,21 +77,29 @@ export function launchedBotTurnGiven(launch: {
   /** What the session's launch before this one left. */
   prior: BotTurnGiven | undefined
   /** It carries on the earlier conversation; a fresh one (/clear, a provider switch, a portable
-   *  rewind) has seen none of memory/. */
+   * rewind) has seen none of memory/. */
   resumed: boolean
   /** Persisted keys from the session record for resumes across host restart. */
   recordedKeys?: AgentSessionBotContextKeys
+  /** Persisted turn-context fingerprints across host restarts. */
+  persisted?: BotTurnContextPersistedState | null
 }): BotTurnGiven {
-  const { files, delivered, prior, resumed, recordedKeys } = launch
+  const { files, delivered, prior, resumed, recordedKeys, persisted } = launch
   const launchedHomeKeys = { soul: fingerprint(files.soul), memory: fingerprint(files.memory) }
   // A rewind wipes the record's rules receipt; ignore in-memory `prior` from before the rewind.
   const rewound =
     prior !== undefined && prior.orcaRules.recorded !== null && launch.orcaRules.recorded === null
   const kept = resumed && !rewound ? prior : undefined
+  const canRestore =
+    !delivered && !rewound && persisted !== null && persisted !== undefined && !persisted.compacted
   const resumedKey = <K extends keyof AgentSessionBotContextKeys>(k: K) =>
     resumed ? (kept ? kept[k] : (recordedKeys?.[k] ?? null)) : null
-  const soul = delivered ? launchedHomeKeys.soul : resumedKey('soul')
-  const memory = delivered ? launchedHomeKeys.memory : resumedKey('memory')
+  const soul = delivered
+    ? launchedHomeKeys.soul
+    : (resumedKey('soul') ?? (canRestore ? (persisted.soul ?? null) : null))
+  const memory = delivered
+    ? launchedHomeKeys.memory
+    : (resumedKey('memory') ?? (canRestore ? (persisted.memory ?? null) : null))
   return {
     botId: launch.botId,
     folder: launch.folder,
@@ -98,16 +109,25 @@ export function launchedBotTurnGiven(launch: {
       ? botMemoryKnown(null, files.memory)
       : memory !== null && kept?.memory === memory
         ? kept.memoryText
-        : null,
+        : canRestore && memory !== null && memory === launchedHomeKeys.memory
+          ? botMemoryKnown(null, files.memory)
+          : null,
     lastHad: {
-      soul: prior?.soul ?? prior?.lastHad.soul ?? (resumed ? (recordedKeys?.soul ?? null) : null),
+      soul:
+        prior?.soul ??
+        prior?.lastHad.soul ??
+        (resumed ? (recordedKeys?.soul ?? (canRestore ? (persisted.soul ?? null) : null)) : null),
       memory:
-        prior?.memory ?? prior?.lastHad.memory ?? (resumed ? (recordedKeys?.memory ?? null) : null)
+        prior?.memory ??
+        prior?.lastHad.memory ??
+        (resumed
+          ? (recordedKeys?.memory ?? (canRestore ? (persisted.memory ?? null) : null))
+          : null)
     },
     launchedHomeKeys,
     topics: resumed ? (prior?.topics ?? null) : null,
     topicsAtStart: null,
-    recentChats: resumedKey('recentChats'),
+    recentChats: resumedKey('recentChats') ?? (canRestore ? (persisted.recentChats ?? null) : null),
     idleItems: resumedKey('idleItems'),
     personTurns: resumedKey('personTurns'),
     firstRunRulesGiven: kept?.firstRunRulesGiven ?? false,
@@ -119,7 +139,11 @@ export function launchedBotTurnGiven(launch: {
     lastTurnCompletedAt: resumed ? (prior?.lastTurnCompletedAt ?? null) : null,
     turnActive: true,
     skillsNow: null,
-    skills: fingerprint(null),
+    skills: delivered
+      ? fingerprint(null)
+      : canRestore
+        ? (persisted.skills ?? fingerprint(null))
+        : fingerprint(null),
     skillProjects: launch.skillProjects,
     orcaRules: botLaunchedTurnRules(launch.orcaRules)
   }

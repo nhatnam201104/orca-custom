@@ -51,6 +51,10 @@ import {
   appendBotBoundProjectInstructions,
   getBotMcpWorkspaceKey
 } from './bot-project-session-context'
+import {
+  createBotTurnContextPersistence,
+  syncBotSessionLinkedSkills
+} from './bot-session-linked-skills'
 
 /** The agents that reload a watched skills folder mid-chat (checked on Claude 2.1.319, Codex 0.163). */
 const LIVE_SKILLS_PROVIDERS = new Set(['claude', 'codex'])
@@ -178,7 +182,9 @@ export function botStructuredSessionWiring(
     },
     deps.recentChats,
     deps.unansweredQuestionNote,
-    (botId) => botById(botId)?.name ?? null
+    (botId) => botById(botId)?.name ?? null,
+    undefined,
+    createBotTurnContextPersistence()
   )
   // The host's bots at install move their saved values out now, not when each next launches.
   deps.botsAtInstall?.forEach((bot) => {
@@ -186,30 +192,16 @@ export function botStructuredSessionWiring(
       console.warn("[bots] moving a bot's saved tool values failed; its next launch retries", error)
     })
   })
-  /** The bot's linked-skills folder brought up to date; rejects when it can't be. */
-  const syncLinkedSkills = async (bot: Bot) => {
-    const store = deps.store()
-    const ids = mergeBotEffectiveSkillRepoIds(bot, store)
-    const disabled = getBotProjectDisabledSkills(bot, store)
-    return {
-      linked: await linkedSkillProjects(
-        { ...bot, skillProjects: ids },
-        store.getRepos(),
-        botLinkedSkillsFolder(bot.id),
-        disabled
-      ),
-      ids,
-      disabled
-    }
-  }
+  const syncLinkedSkills = (bot: Bot) => syncBotSessionLinkedSkills(bot, deps.store())
   const mentions = createBotSessionMentions({ botById, ...deps })
   return {
     resolveSessionInstructions: async (record, launchDirectory, linkedSkills, eachStart) => {
       const bot = ownSkills.noteSession(record)
+      const isBackground = readOnlySession(record.sessionId) !== null
       const base = await botSessionInstructions(
         turnContext,
         bot ? [bot] : [],
-        { ...record, instructionsEachStart: eachStart },
+        { ...record, instructionsEachStart: eachStart, isBackground },
         launchDirectory,
         linkedSkills
       )
@@ -291,7 +283,6 @@ export function botStructuredSessionWiring(
         }
         return linked
       } catch (error) {
-        // The chat starts without the folder; its turns list the skills instead.
         console.warn('[bots] linked project skills could not be prepared', bot.id, error)
         launchScans.delete(record.sessionId)
         liveSkills.delete(record.sessionId)

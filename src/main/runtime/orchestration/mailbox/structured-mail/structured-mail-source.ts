@@ -67,8 +67,13 @@ export function structuredMailMessage(input: {
     }
     const formatted = formatMessageBannerWithContent(input.message, formatting)
     const whole = [{ type: 'text' as const, text: formatted.text }]
+    // Check unclipped body/payload too so oversize messages still fall back to a pointer card.
+    const rawTooLarge = structuredAgentSessionBlocksTooLarge([
+      { type: 'text' as const, text: input.message.body },
+      ...(input.message.payload ? [{ type: 'text' as const, text: input.message.payload }] : [])
+    ])
     // Whole or not is decided without the item line or note, as custody decides it; ones that won't fit are left off.
-    if (!structuredAgentSessionBlocksTooLarge(whole)) {
+    if (!rawTooLarge && !structuredAgentSessionBlocksTooLarge(whole)) {
       const guided = input.reportItem
         ? formatMessageBannerWithContent(input.message, {
             ...formatting,

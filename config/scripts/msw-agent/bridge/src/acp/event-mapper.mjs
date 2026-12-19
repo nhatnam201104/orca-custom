@@ -8,7 +8,14 @@
  * when nothing was streamed for that message, so the user never sees it twice.
  */
 
-const MAX_TOOL_OUTPUT_CHARS = 16_000
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const MAX_TOOL_OUTPUT_CHARS = 8_000
+const TOOL_OUTPUT_HEAD_CHARS = 4_000
+const TOOL_OUTPUT_TAIL_CHARS = 3_000
+let spillCounter = 0
 const TERMINAL_STATUSES = new Set(['finished', 'idle', 'paused', 'error', 'stuck'])
 
 const TOOL_KINDS = Object.freeze({
@@ -39,8 +46,38 @@ const textOf = (blocks) =>
     .map((b) => b.text)
     .join('')
 
-const truncate = (text, max = MAX_TOOL_OUTPUT_CHARS) =>
-  text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more characters)` : text
+/** Spills oversized tool output to a temp file and returns a bounded head+tail summary. */
+export function spillLargeToolOutput(
+  text,
+  {
+    max = MAX_TOOL_OUTPUT_CHARS,
+    headChars = TOOL_OUTPUT_HEAD_CHARS,
+    tailChars = TOOL_OUTPUT_TAIL_CHARS,
+    spillDir = join(tmpdir(), 'orca-tool-spill')
+  } = {}
+) {
+  if (typeof text !== 'string' || text.length <= max) {
+    return text
+  }
+  let fileNote = ''
+  try {
+    mkdirSync(spillDir, { recursive: true })
+    const filePath = join(spillDir, `tool-${Date.now()}-${spillCounter++}.txt`)
+    writeFileSync(filePath, text, 'utf8')
+    fileNote = `; full output saved to ${filePath}`
+  } catch {
+    fileNote = ''
+  }
+  const approxKeep = Math.min(headChars + tailChars, Math.max(0, max - 160))
+  const omitted = Math.max(0, text.length - approxKeep)
+  const marker = `\n… (${omitted} more characters omitted${fileNote})\n`
+  const avail = Math.max(0, max - marker.length)
+  const head = Math.min(headChars, avail)
+  const tail = Math.min(tailChars, Math.max(0, avail - head))
+  return `${text.slice(0, head)}${marker}${tail > 0 ? text.slice(-tail) : ''}`
+}
+
+const truncate = (text, max = MAX_TOOL_OUTPUT_CHARS) => spillLargeToolOutput(text, { max })
 
 /** MSW task_list → Orca update_plan input; [] is kept because Orca uses it to clear the dock. */
 function planInput(taskList) {

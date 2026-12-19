@@ -16,6 +16,8 @@ import { botWorkAttempt, pendingBotWorkResume } from '../runtime/construction/bo
 import { AutomationLaunchWithdrawnError } from '../automations/launch/automation-launch-gate'
 import { isHostShuttingDown } from '../startup/quit/host-shutdown-state'
 import { requireStructuredHost } from './bot-chat-session'
+import { ensureGroupMemberSessionStarted } from './bot-group-member-session'
+export { ensureGroupMemberSessionStarted }
 import { botRunAdmission, type BotRunFields } from './bot-run-message-body'
 import { requireGroupBots } from './bot-group-membership'
 import type { BotGroupRuntime } from './bot-group-runtime'
@@ -144,10 +146,6 @@ export async function deliverTurn(
   }
   async function submit(context: string, isCurrent: () => boolean): Promise<string | undefined> {
     const host = await requireStructuredHost(groups.runtime, { refuseDuringShutdown: true })
-    const journal = isCurrent() && (await host.journalReads(turn.sessionId))
-    if (!journal || (await journal.operationSent(turn.operationId))) {
-      return undefined
-    }
     const beforeRun = () => {
       if (!isCurrent()) {
         throw new Error('Group delivery stopped.')
@@ -164,6 +162,14 @@ export async function deliverTurn(
         }
       }
       assertTurnActive(groups, message, turn, run)
+    }
+    if (host.deps?.store?.getRecord && !host.deps.store.getRecord(turn.sessionId)) {
+      beforeRun()
+      await ensureGroupMemberSessionStarted(groups, host, turn)
+    }
+    const journal = isCurrent() && (await host.journalReads(turn.sessionId))
+    if (!journal || (await journal.operationSent(turn.operationId))) {
+      return undefined
     }
     beforeRun()
     // A hand-off serves the person's post it continues, whose words and images it carries.
