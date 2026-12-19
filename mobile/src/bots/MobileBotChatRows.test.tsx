@@ -1,7 +1,11 @@
 import { createElement } from 'react'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { botChatFoldKey, type BotChatTreeChat } from '../../../src/shared/bots/bot-chat-tree'
+import {
+  botChatFoldKey,
+  workerFactsDefaults,
+  type BotChatTreeChat
+} from '../../../src/shared/bots/bot-chat-tree'
 import { chatPaneKey } from '../../../src/shared/agent-session/view/chat-pane-address'
 import type { Worktree } from '../worktree/workspace-list/workspace-list-types'
 import { hostBotChatItems } from './host-bot-chat-items'
@@ -105,6 +109,7 @@ function makeHomeChat(runningCount: number, waitingCount = 0): BotChatTreeChat {
     tab: true,
     running: [
       ...Array.from({ length: waitingCount }, (_, index) => ({
+        ...workerFactsDefaults(1_700_000_000_000, undefined),
         key: `wait-${index}`,
         title: `Waiting worker ${index + 1}`,
         state: 'needs-you' as const,
@@ -112,6 +117,7 @@ function makeHomeChat(runningCount: number, waitingCount = 0): BotChatTreeChat {
         worktreeId: `wt-wait-${index}`
       })),
       ...Array.from({ length: runningCount }, (_, index) => ({
+        ...workerFactsDefaults(1_700_000_000_000, undefined),
         key: `run-${index}`,
         title: `Running worker ${index + 1}`,
         state: 'running' as const,

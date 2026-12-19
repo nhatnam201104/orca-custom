@@ -110,13 +110,14 @@ describe('addWorktree orphan and base arg selection', () => {
     git('commit', '--quiet', '-m', 'init')
     const worktreePath = join(root, 'born-wt')
 
+    const mainOid = execFileSync('git', ['rev-parse', 'main'], { cwd: repo }).toString().trim()
     await addWorktree(repo, worktreePath, 'feature', 'main')
 
     const addArgs = worktreeAddCalls().find((args) => args.includes('-b'))
     expect(addArgs).toBeDefined()
     expect(addArgs).toContain('--no-track')
     expect(addArgs).not.toContain('--orphan')
-    expect(addArgs?.at(-1)).toMatch(/^(refs\/heads\/)?main$/)
+    expect(addArgs?.at(-1)).toBe(`${mainOid}^{commit}`)
     expect(existsSync(join(worktreePath, 'README.md'))).toBe(true)
   })
 

@@ -605,9 +605,18 @@ describe('OrchestrationCanvas', () => {
     })
 
     expect(view.getByTestId('node-drawer')).toBeTruthy()
-    const target = setViewportSpy.mock.lastCall?.[0] as
-      | { x: number; y: number; zoom: number }
-      | undefined
+    const rawTarget: unknown = setViewportSpy.mock.lastCall?.[0]
+    const target =
+      typeof rawTarget === 'object' &&
+      rawTarget !== null &&
+      'x' in rawTarget &&
+      typeof rawTarget.x === 'number' &&
+      'y' in rawTarget &&
+      typeof rawTarget.y === 'number' &&
+      'zoom' in rawTarget &&
+      typeof rawTarget.zoom === 'number'
+        ? { x: rawTarget.x, y: rawTarget.y, zoom: rawTarget.zoom }
+        : undefined
     expect(target).toBeDefined()
     if (!target) {
       return

@@ -10,7 +10,7 @@ import { chatPaneKey } from '../../../src/shared/agent-session/view/chat-pane-ad
 import { mobileBotRowLine } from './mobile-bot-row-line'
 import { isOthersAsk } from './items/phone-ask-owner'
 import { botOthersWorkScope } from '../../../src/shared/bots/bot-others-work'
-import type { BotChatTreeChat } from '../../../src/shared/bots/bot-chat-tree'
+import { workerFactsDefaults, type BotChatTreeChat } from '../../../src/shared/bots/bot-chat-tree'
 import { hostConnectionEpoch } from '../query/host-status-query'
 import type { HostQueryTarget } from '../query/host-query-key'
 
@@ -133,6 +133,7 @@ it('lists another person’s waiting chat and worker in the panel, but leaves th
     failedTotal: 0
   })
   const worker = (dispatchId: string): BotChatTreeChat['running'][number] => ({
+    ...workerFactsDefaults(1, undefined),
     key: dispatchId,
     title: dispatchId,
     state: 'needs-you',

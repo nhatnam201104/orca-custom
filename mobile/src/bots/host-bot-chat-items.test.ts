@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { botChatFoldKey, type BotChatTreeChat } from '../../../src/shared/bots/bot-chat-tree'
+import {
+  botChatFoldKey,
+  workerFactsDefaults,
+  type BotChatTreeChat
+} from '../../../src/shared/bots/bot-chat-tree'
 import type { WorkspaceListItem } from '../worktree/workspace-list/workspace-list-types'
 import { hostBotChatItems } from './host-bot-chat-items'
 import type { HostBotWorkerBranch } from './host-bot-worker-lines'
@@ -15,6 +19,7 @@ function chat(chatId: string, tab: boolean, workers: string[]): BotChatTreeChat 
     closed: false,
     tab,
     running: workers.map((worktreeId) => ({
+      ...workerFactsDefaults(1, undefined),
       key: worktreeId,
       title: worktreeId,
       state: 'running' as const,

@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeTestBotItem } from '../../../../src/shared/bots/bot-item.test-fixture'
+import { workerFactsDefaults } from '../../../../src/shared/bots/bot-chat-tree'
 import { BOTS_ITEM_COMMENT_QUESTION_ID_RUNTIME_CAPABILITY } from '../../../../src/shared/bot-runtime-capabilities'
 import { AGENT_SESSION_CURRENT_REQUESTS_CLIENT_CAPABILITY } from '../../../../src/shared/agent-session/requests/agent-session-current-requests-capability'
 import { createAgentSessionCurrentRequestsReader } from '../../../../src/shared/agent-session/requests/agent-session-current-requests-reader'
@@ -266,6 +267,7 @@ describe('inline approval consent and hardening', () => {
       renderer = create(
         createElement(WorkerApprovalAnswers, {
           worker: {
+            ...workerFactsDefaults(100, undefined),
             key: 'w1',
             title: 'Generic worker title',
             state: 'needs-you',
