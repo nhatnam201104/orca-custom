@@ -52,6 +52,7 @@ describe('local worktree create in repos without commits', () => {
     getOrStartRemoteTrackingBaseRefresh: vi.fn(async () => ({ ok: true })),
     fetchRemoteWithCache: vi.fn(async () => undefined),
     invalidateWorktreeCatalog: vi.fn(),
+    notifyWorktreesChangedForRemoteClients: vi.fn(),
     provisionManagedWorktreeTerminals: vi.fn(async () => undefined)
   } as unknown as OrcaRuntimeService
 

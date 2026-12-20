@@ -32,6 +32,19 @@ const { setViewportSpy, getViewportSpy, stopWorkerSpy } = vi.hoisted(() => ({
   stopWorkerSpy: vi.fn<(dispatchId: string) => Promise<void>>(() => Promise.resolve())
 }))
 
+function readViewportArg(value: unknown): { x: number; y: number; zoom: number } | undefined {
+  return typeof value === 'object' &&
+    value !== null &&
+    'x' in value &&
+    typeof value.x === 'number' &&
+    'y' in value &&
+    typeof value.y === 'number' &&
+    'zoom' in value &&
+    typeof value.zoom === 'number'
+    ? { x: value.x, y: value.y, zoom: value.zoom }
+    : undefined
+}
+
 vi.mock('@xyflow/react', async (importOriginal) => {
   const actual = await importOriginal<typeof XyFlow>()
   return {
@@ -207,17 +220,25 @@ describe('BotOrchestrationCanvas', () => {
     const u1Wrapper = view.container.querySelector<HTMLElement>(
       `.react-flow__node[data-id="${u1Id}"]`
     )
+    expect(u1Wrapper).not.toBeNull()
+    if (!u1Wrapper) {
+      return
+    }
     expect(document.activeElement).toBe(u1Wrapper)
-    expect((view.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(true)
+    const isStopDisabled = (): boolean => {
+      const button = view.getByRole('button', { name: 'Stop' })
+      return 'disabled' in button && button.disabled === true
+    }
+    expect(isStopDisabled()).toBe(true)
 
     clickNode(view.container, u2Id)
-    expect((view.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(isStopDisabled()).toBe(false)
 
     clickNode(view.container, u1Id)
-    expect((view.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(isStopDisabled()).toBe(true)
 
-    u1Wrapper?.focus()
-    fireEvent.keyDown(u1Wrapper as HTMLElement, { key: 'Escape' })
+    u1Wrapper.focus()
+    fireEvent.keyDown(u1Wrapper, { key: 'Escape' })
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
@@ -358,9 +379,7 @@ describe('BotOrchestrationCanvas', () => {
       })
 
       expect(view.container.querySelector('.orchestration-drawer-host')).not.toBeNull()
-      const target = setViewportSpy.mock.lastCall?.[0] as
-        | { x: number; y: number; zoom: number }
-        | undefined
+      const target = readViewportArg(setViewportSpy.mock.lastCall?.[0])
       expect(target).toBeDefined()
       if (!target) {
         return
@@ -388,9 +407,7 @@ describe('BotOrchestrationCanvas', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
-    const openTarget = setViewportSpy.mock.lastCall?.[0] as
-      | { x: number; y: number; zoom: number }
-      | undefined
+    const openTarget = readViewportArg(setViewportSpy.mock.lastCall?.[0])
     expect(openTarget).toBeDefined()
     if (!openTarget) {
       return

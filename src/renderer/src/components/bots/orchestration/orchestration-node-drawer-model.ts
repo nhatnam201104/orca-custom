@@ -146,16 +146,10 @@ export type OrchestrationDrawerSettledOutcome = 'completed' | 'failed' | 'stoppe
 function settledOutcome(
   state: OrchestrationGraphRowState
 ): OrchestrationDrawerSettledOutcome | null {
-  switch (state) {
-    case 'completed':
-      return 'completed'
-    case 'failed':
-      return 'failed'
-    case 'stopped':
-      return 'stopped'
-    default:
-      return null
+  if (state === 'completed' || state === 'failed' || state === 'stopped') {
+    return state
   }
+  return null
 }
 
 export function buildWorkerTimeline(

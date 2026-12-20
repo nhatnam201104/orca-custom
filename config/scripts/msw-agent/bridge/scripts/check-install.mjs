@@ -10,7 +10,11 @@
  * Exit code 0 when an install resolves; 1 when it does not, after listing every path tried
  * and the files an install must contain.
  */
-import { candidateResourceDirs, requiredInstallFiles, resolveMswInstall } from '../src/msw-install.mjs'
+import {
+  candidateResourceDirs,
+  requiredInstallFiles,
+  resolveMswInstall
+} from '../src/msw-install.mjs'
 
 try {
   const install = resolveMswInstall()
@@ -32,6 +36,8 @@ try {
   for (const file of requiredInstallFiles()) {
     console.error(`  ${file}`)
   }
-  console.error('Set MSW_AGENT_RESOURCES to the resources/ folder if MSW Agent is installed elsewhere.')
+  console.error(
+    'Set MSW_AGENT_RESOURCES to the resources/ folder if MSW Agent is installed elsewhere.'
+  )
   process.exitCode = 1
 }

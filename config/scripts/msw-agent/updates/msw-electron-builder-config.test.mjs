@@ -24,10 +24,16 @@ describe('electron-builder config identity switch', () => {
     expect(config.appId).toBe(OFFICIAL_APP_ID)
     expect(config.productName).toBe('Orca')
     expect(config.protocols).toEqual([{ name: 'Orca', schemes: ['orca'] }])
-    expect(config.extraMetadata).toBeUndefined()
+    expect(config.extraMetadata).toEqual({
+      shortVersion: '1.4.0',
+      shortVersionWindows: '1.4.0.0'
+    })
     expect(config.publish).toMatchObject({ owner: 'stablyai', repo: 'orca' })
     expect(config.win.executableName).toBe('Orca')
-    expect(config.win.signtoolOptions.publisherName).toBe('SignPath Foundation')
+    expect(config.win.signtoolOptions.publisherName).toEqual([
+      'SignPath Foundation',
+      'Lovecast Inc. d/b/a Stably AI'
+    ])
     expect(config.linux.executableName).toBe('orca-ide')
     expect(config.linux.desktop.entry.StartupWMClass).toBe('orca')
     expect(config.appImage.artifactName).toBe('orca-linux.${ext}')
@@ -50,6 +56,8 @@ describe('electron-builder config identity switch', () => {
     // electron-builder derives updaterCacheDirName from this name and Electron derives userData from productName.
     expect(config.extraMetadata).toEqual({
       version: '1.4.28100',
+      shortVersion: '1.4.0',
+      shortVersionWindows: '1.4.0.0',
       name: 'orca-msw',
       productName: 'Orca MSW',
       desktopName: 'orca-msw.desktop'
@@ -87,6 +95,8 @@ describe('electron-builder config identity switch', () => {
   it('still sets the MSW package metadata when no version override is given', () => {
     const config = loadConfig({ ORCA_MSW_BUILD: '1' })
     expect(config.extraMetadata).toEqual({
+      shortVersion: '1.4.0',
+      shortVersionWindows: '1.4.0.0',
       name: 'orca-msw',
       productName: 'Orca MSW',
       desktopName: 'orca-msw.desktop'

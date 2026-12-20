@@ -270,7 +270,8 @@ test('createBridge forwards Orca session env vars to api.createConversation on f
     eventsSocketUrl: () => 'ws://x',
     sessionApiKey: () => 'k',
     applyAccessMode: async () => {},
-    sendMessage: async () => queueMicrotask(() => stream.emit(status('running'), status('finished'))),
+    sendMessage: async () =>
+      queueMicrotask(() => stream.emit(status('running'), status('finished'))),
     respondToConfirmation: async () => {},
     interrupt: async () => {}
   }

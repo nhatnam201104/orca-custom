@@ -49,10 +49,11 @@ export async function closeSessions(
 /** Lazily creates the member's native background session on its first actual turn delivery. */
 export async function ensureGroupMemberSessionStarted(
   groups: BotGroupRuntime,
-  host: Pick<StructuredAgentSessionHost, 'deps'>,
+  host: Partial<Pick<StructuredAgentSessionHost, 'deps'>>,
   turn: Pick<BotGroupTurn, 'botId' | 'sessionId'>
 ): Promise<void> {
-  if (host.deps.store.getRecord(turn.sessionId)) {
+  const store = host.deps?.store
+  if (!store?.getRecord || store.getRecord(turn.sessionId)) {
     return
   }
   const bot = groups.runtime.bots.list().find((entry) => entry.id === turn.botId)

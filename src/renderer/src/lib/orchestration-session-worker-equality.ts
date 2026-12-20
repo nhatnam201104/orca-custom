@@ -1,5 +1,22 @@
 import type { OrchestrationSessionWorker } from '../../../shared/orchestration-session-workers'
 
+function sameBackgroundWait(
+  a: OrchestrationSessionWorker['backgroundWait'],
+  b: OrchestrationSessionWorker['backgroundWait']
+): boolean {
+  if (a === b) {
+    return true
+  }
+  if (!a || !b) {
+    return false
+  }
+  return (
+    a.since === b.since &&
+    a.commands.length === b.commands.length &&
+    a.commands.every((command, index) => command === b.commands[index])
+  )
+}
+
 export function sameWorker(a: OrchestrationSessionWorker, b: OrchestrationSessionWorker): boolean {
   return (
     a.dispatchId === b.dispatchId &&
@@ -8,6 +25,7 @@ export function sameWorker(a: OrchestrationSessionWorker, b: OrchestrationSessio
     a.model === b.model &&
     a.state === b.state &&
     a.activity === b.activity &&
+    sameBackgroundWait(a.backgroundWait, b.backgroundWait) &&
     a.pendingQuestion === b.pendingQuestion &&
     a.liveness === b.liveness &&
     a.host === b.host &&

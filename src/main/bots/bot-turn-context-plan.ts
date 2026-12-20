@@ -1,39 +1,63 @@
-import { join } from 'node:path'
 import type { AgentJournalMessageItem } from '../../shared/agent-session/journal/agent-session-journal-types'
 import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
-import { botContextNoteBody, type BotContextChange } from '../../shared/bots/bot-context-note'
 import type { StructuredAgentSessionTurnContextPlan as TurnPlan } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
-import { type BotTurnNoteRead, withNoteGiven } from './bot-active-work'
+import { type BotTurnNote, type BotTurnNoteRead, withNoteGiven } from './bot-active-work'
 import type { BotHomeFilesystem } from './bot-home'
 import type { BotMemoryRecord } from './bot-memory-record'
 import { readBotHomeFiles } from './bot-preamble'
 import type { BotRecentChatsSection } from './bot-recent-chats'
 import type { BotFirstRun, Held } from './bot-turn-context-types'
-import type { BotTurnGiven as Given } from './bot-turn-given'
+import { botTurnFirstRunRules, carriesBotFirstRunRules } from './bot-turn-first-run'
+import {
+  type BotTurnGiven as Given,
+  botTurnHomeUpdate,
+  rewoundBotTurnFiles
+} from './bot-turn-given'
 import { linkedSkillsUpdate as skillsUpdate } from './bot-turn-linked-skills'
 import {
   type BotMemoryTopics,
-  botMemoryKnown,
   botMemoryTopicsKey,
-  botMemoryTopicsUpdateText,
-  botMemoryUpdateText,
-  botSoulUpdateText,
   botTurnFingerprint as fingerprint
 } from './bot-turn-memory-update'
 
 export const BOT_GROUP_MEMORY_DELTA_MAX_CHARS = 1_000
 
+const noteContextKeys = (note: BotTurnNote | null) => ({
+  ...(note?.idleKey ? { idleItems: note.idleKey } : {}),
+  ...(note?.turns ? { personTurns: note.turns } : {})
+})
+
+function trimGroupHomeUpdates(
+  updates: readonly (string | null)[],
+  groupMember: boolean
+): (string | null)[] {
+  if (!groupMember) {
+    return [...updates]
+  }
+  const [soulNow, rawMemoryNow] = updates
+  const memoryNow =
+    rawMemoryNow && rawMemoryNow.length > BOT_GROUP_MEMORY_DELTA_MAX_CHARS
+      ? `${rawMemoryNow.slice(0, BOT_GROUP_MEMORY_DELTA_MAX_CHARS)}\n… (truncated for group turn)`
+      : rawMemoryNow
+  // Group members omit memory/ topic diffs to avoid cross-chat bloat.
+  return [soulNow ?? null, memoryNow ?? null, null]
+}
+
 export async function launchUpdateBotTurnContext(deps: {
   sessionId: string
+  message: AgentJournalMessageItem
   held: Held
   stored: Given
-  fs: Pick<BotHomeFilesystem, 'readText'>
+  fs: Pick<BotHomeFilesystem, 'readText'> & Partial<Pick<BotHomeFilesystem, 'fileMissing'>>
   firstRun: BotFirstRun
   record: Pick<BotMemoryRecord, 'version'>
   unansweredQuestionNote: BotTurnNoteRead
   readTopics: (folder: string) => Promise<BotMemoryTopics>
   relinked: (sessionId: string, entry: Given) => Promise<Given>
+  compactionGeneration: (sessionId: string) => number
+  currentGiven: (sessionId: string) => Given | undefined
   update: (sessionId: string, fields: Partial<Omit<Given, 'botId' | 'folder'>>) => void
+  persistState: (sessionId: string, entry: Given, compacted?: boolean) => void
   withOrcaRules: (
     sessionId: string,
     entry: Given,
@@ -41,30 +65,65 @@ export async function launchUpdateBotTurnContext(deps: {
     plan: TurnPlan | null
   ) => TurnPlan | null
 }): Promise<TurnPlan | null> {
-  const { sessionId, held, stored, fs } = deps
+  const { sessionId, message, held, stored, fs } = deps
   const groupMember = isBotGroupMemberSession(sessionId)
+  const gen = deps.compactionGeneration(sessionId)
+  deps.update(sessionId, rewoundBotTurnFiles(stored, held))
+  const recorded = deps.currentGiven(sessionId) ?? stored
   const receiptVersion = deps.record.version(stored.botId)
-  const [entry, memory, topics, unanswered] = await Promise.all([
-    groupMember ? Promise.resolve(stored) : deps.relinked(sessionId, stored),
-    fs.readText(join(stored.folder, 'MEMORY.md')),
+  const [entry, files, topics, unanswered] = await Promise.all([
+    groupMember ? Promise.resolve(recorded) : deps.relinked(sessionId, recorded),
+    readBotHomeFiles(fs, stored.folder),
     deps.readTopics(stored.folder),
     groupMember
       ? Promise.resolve(null)
-      : deps.unansweredQuestionNote(sessionId, stored.botId).catch(() => null)
+      : deps
+          .unansweredQuestionNote(sessionId, stored.botId, message, undefined, recorded)
+          .catch(() => null)
   ])
   deps.update(sessionId, {
-    memoryAtStart: fingerprint(memory),
-    receiptAtStart: { memory, topics, version: receiptVersion },
+    memoryAtStart: fingerprint(files.memory),
+    receiptAtStart: { memory: files.memory, topics, version: receiptVersion },
     topicsAtStart: botMemoryTopicsKey(topics),
     ...(entry.topics ? {} : { topics })
   })
-  const rules = groupMember ? null : deps.firstRun.rules(stored.botId, sessionId)
+  const home = botTurnHomeUpdate(entry, files, topics, receiptVersion, false)
+  const homeUpdates = trimGroupHomeUpdates(home.updates, groupMember)
+  const rules =
+    !groupMember && carriesBotFirstRunRules(message)
+      ? await botTurnFirstRunRules(fs, deps.firstRun, sessionId, entry, files.soul)
+      : null
   const skillsNow = groupMember ? null : skillsUpdate(entry)
-  const text = [rules, skillsNow?.text, unanswered?.text].filter(Boolean)
-  const taken = withNoteGiven(unanswered, () =>
-    skillsNow ? deps.update(sessionId, { skills: skillsNow.skills }) : undefined
-  )
-  const plan = text.length === 0 ? null : { text: text.join('\n\n'), given: taken }
+  const text = [rules, ...homeUpdates, skillsNow?.text, unanswered?.text].filter(Boolean)
+  const noteKeys = noteContextKeys(unanswered)
+  const botContextKeys =
+    home.contextKeys || Object.keys(noteKeys).length > 0
+      ? { ...home.contextKeys, ...noteKeys }
+      : undefined
+  const taken = withNoteGiven(unanswered, () => {
+    if (deps.compactionGeneration(sessionId) !== gen) {
+      return
+    }
+    deps.update(sessionId, {
+      ...home.given(),
+      ...(rules ? { firstRunRulesGiven: true } : {}),
+      ...(skillsNow ? { skills: skillsNow.skills } : {}),
+      ...noteKeys
+    })
+    const latest = deps.currentGiven(sessionId)
+    if (latest) {
+      deps.persistState(sessionId, latest, false)
+    }
+  })
+  const plan =
+    text.length === 0 && !unanswered
+      ? null
+      : {
+          text: text.join('\n\n'),
+          ...(home.note ? { note: home.note } : {}),
+          ...(botContextKeys ? { botContextKeys } : {}),
+          given: taken
+        }
   return deps.withOrcaRules(sessionId, entry, held, plan)
 }
 
@@ -74,7 +133,7 @@ export async function planBotTurnContext(deps: {
   held: Held
   clientMessageId?: string
   stored: Given
-  fs: Pick<BotHomeFilesystem, 'readText'>
+  fs: Pick<BotHomeFilesystem, 'readText'> & Partial<Pick<BotHomeFilesystem, 'fileMissing'>>
   firstRun: BotFirstRun
   workNote: (sessionId: string, message: AgentJournalMessageItem) => Promise<string | null>
   record: Pick<BotMemoryRecord, 'version'>
@@ -82,6 +141,8 @@ export async function planBotTurnContext(deps: {
   unansweredQuestionNote: BotTurnNoteRead
   readTopics: (folder: string) => Promise<BotMemoryTopics>
   relinked: (sessionId: string, entry: Given) => Promise<Given>
+  compactionGeneration: (sessionId: string) => number
+  currentGiven: (sessionId: string) => Given | undefined
   update: (sessionId: string, fields: Partial<Omit<Given, 'botId' | 'folder'>>) => void
   persistState: (sessionId: string, entry: Given, compacted?: boolean) => void
   withOrcaRules: (
@@ -93,9 +154,12 @@ export async function planBotTurnContext(deps: {
 }): Promise<TurnPlan | null> {
   const { sessionId, message, held, clientMessageId, stored, fs } = deps
   const groupMember = isBotGroupMemberSession(sessionId)
+  const gen = deps.compactionGeneration(sessionId)
+  deps.update(sessionId, rewoundBotTurnFiles(stored, held))
+  const recorded = deps.currentGiven(sessionId) ?? stored
   const receiptVersion = deps.record.version(stored.botId)
   const [entry, files, work, topics, recent, unanswered] = await Promise.all([
-    groupMember ? Promise.resolve(stored) : deps.relinked(sessionId, stored),
+    groupMember ? Promise.resolve(recorded) : deps.relinked(sessionId, recorded),
     readBotHomeFiles(fs, stored.folder),
     deps.workNote(sessionId, message).catch(() => null),
     deps.readTopics(stored.folder),
@@ -104,71 +168,55 @@ export async function planBotTurnContext(deps: {
       : deps.recentChats(stored.botId, sessionId).catch(() => null),
     groupMember
       ? Promise.resolve(null)
-      : deps.unansweredQuestionNote(sessionId, stored.botId, clientMessageId).catch(() => null)
+      : deps
+          .unansweredQuestionNote(sessionId, stored.botId, message, clientMessageId, recorded)
+          .catch(() => null)
   ])
-  const soul = fingerprint(files.soul)
-  const memory = fingerprint(files.memory)
-  const memoryRecord = deps.record.version(entry.botId)
   deps.update(sessionId, {
-    memoryAtStart: memory,
+    memoryAtStart: fingerprint(files.memory),
     receiptAtStart: { memory: files.memory, topics, version: receiptVersion },
     topicsAtStart: botMemoryTopicsKey(topics),
     ...(entry.topics ? {} : { topics })
   })
+  const home = botTurnHomeUpdate(entry, files, topics, receiptVersion, true)
+  const homeUpdates = trimGroupHomeUpdates(home.updates, groupMember)
   const skillsNow = groupMember ? null : skillsUpdate(entry)
-  const rules = groupMember ? null : deps.firstRun.rules(entry.botId, sessionId)
-  const rawMemoryNow =
-    memory !== entry.memory ? botMemoryUpdateText(entry.memoryText, files.memory) : null
-  const memoryNow =
-    rawMemoryNow && groupMember && rawMemoryNow.length > BOT_GROUP_MEMORY_DELTA_MAX_CHARS
-      ? `${rawMemoryNow.slice(0, BOT_GROUP_MEMORY_DELTA_MAX_CHARS)}\n… (truncated for group turn)`
-      : rawMemoryNow
-  const topicsNow =
-    groupMember || !entry.topics ? null : botMemoryTopicsUpdateText(entry.topics, topics)
-  const others = recent && recent.key !== entry.recentChats ? recent.text : null
-  const changed: BotContextChange[] = [
-    ...(soul !== entry.soul ? ['soul' as const] : []),
-    ...(memoryNow || topicsNow ? ['memory' as const] : [])
-  ]
+  const rules =
+    !groupMember && carriesBotFirstRunRules(message)
+      ? await botTurnFirstRunRules(fs, deps.firstRun, sessionId, entry, files.soul)
+      : null
+  const recentKey = recent ? fingerprint(recent.key) : null
+  const others = recent && recentKey !== entry.recentChats ? recent.text : null
+  const nextRecent = recentKey && recentKey !== entry.recentChats ? { recentChats: recentKey } : {}
+  const noteKeys = noteContextKeys(unanswered)
+  const botContextKeys =
+    home.contextKeys || Object.keys(nextRecent).length > 0 || Object.keys(noteKeys).length > 0
+      ? { ...home.contextKeys, ...nextRecent, ...noteKeys }
+      : undefined
   const workNotes = [work, unanswered?.text].filter(Boolean)
-  if (changed.length === 0 && !skillsNow && !rules && !others && workNotes.length === 0) {
+  const updates = [...homeUpdates, skillsNow?.text, others].filter(Boolean)
+  if (updates.length === 0 && !rules && workNotes.length === 0 && !unanswered) {
     return deps.withOrcaRules(sessionId, entry, held, null)
   }
   return deps.withOrcaRules(sessionId, entry, held, {
-    text: [
-      ...(rules ? [rules] : []),
-      ...(soul !== entry.soul ? [botSoulUpdateText(files.soul)] : []),
-      ...(memoryNow ? [memoryNow] : []),
-      ...(topicsNow ? [topicsNow] : []),
-      ...(skillsNow ? [skillsNow.text] : []),
-      ...(others ? [others] : []),
-      ...workNotes
-    ].join('\n\n'),
-    ...(changed.length > 0 ? { note: botContextNoteBody({ botId: entry.botId, changed }) } : {}),
+    text: [...(rules ? [rules] : []), ...updates, ...workNotes].join('\n\n'),
+    ...(home.note ? { note: home.note } : {}),
+    ...(botContextKeys ? { botContextKeys } : {}),
     given: withNoteGiven(unanswered, () => {
+      if (deps.compactionGeneration(sessionId) !== gen) {
+        return
+      }
       deps.update(sessionId, {
-        soul,
-        memory,
-        memoryText: botMemoryKnown(entry.memoryText, files.memory),
-        memoryRecord,
-        topics,
-        ...(recent ? { recentChats: recent.key } : {}),
-        ...(skillsNow ? { skills: skillsNow.skills } : {})
+        ...home.given(),
+        ...(rules ? { firstRunRulesGiven: true } : {}),
+        ...(recentKey ? { recentChats: recentKey } : {}),
+        ...(skillsNow ? { skills: skillsNow.skills } : {}),
+        ...noteKeys
       })
-      deps.persistState(
-        sessionId,
-        {
-          ...entry,
-          soul,
-          memory,
-          memoryText: botMemoryKnown(entry.memoryText, files.memory),
-          memoryRecord,
-          topics,
-          ...(recent ? { recentChats: recent.key } : {}),
-          ...(skillsNow ? { skills: skillsNow.skills } : {})
-        },
-        false
-      )
+      const latest = deps.currentGiven(sessionId)
+      if (latest) {
+        deps.persistState(sessionId, latest, false)
+      }
     })
   })
 }

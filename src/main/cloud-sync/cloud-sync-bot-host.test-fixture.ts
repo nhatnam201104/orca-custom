@@ -1,13 +1,21 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { vi } from 'vitest'
+import { vi, type Mock } from 'vitest'
+import type { Store } from '../persistence/loading-store/store'
 import { createStore } from '../persistence/persistence-test-harness'
 import { RuntimeProjectGroupController } from '../runtime/repositories/runtime-project-group-controller'
 import { BotController } from '../bots/bot-controller'
 import { localBotHomeFilesystem } from '../bots/bot-home'
 
+export type BotHostFixture = {
+  store: Store
+  controller: BotController
+  notifyBotsWritten: Mock<(catalogChanged: boolean) => void>
+  deleteFolderWorkspace: Mock<(id: string) => Promise<void>>
+}
+
 /** A real profile Store (BotPersistence inside) and a real BotController homed at `botsRoot`. */
-export function makeBotHost(botsRoot: string, slackIconsRoot: string) {
+export function makeBotHost(botsRoot: string, slackIconsRoot: string): BotHostFixture {
   const store = createStore()
   const projectGroups = new RuntimeProjectGroupController({
     getStore: () => store,
@@ -19,7 +27,7 @@ export function makeBotHost(botsRoot: string, slackIconsRoot: string) {
     cleanupRemovedFolderWorkspaceState: vi.fn(),
     emitWorktreeLifecycle: vi.fn()
   })
-  const notifyBotsWritten = vi.fn()
+  const notifyBotsWritten = vi.fn<(catalogChanged: boolean) => void>()
   const deleteFolderWorkspace = vi.fn(async (id: string) => {
     store.removeFolderWorkspace?.(id)
   })

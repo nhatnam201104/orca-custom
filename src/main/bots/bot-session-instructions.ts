@@ -11,16 +11,24 @@ function startsFresh(record: BotSessionLaunch): boolean {
 }
 
 /** Orca's Tools and Rules reach the context only when its prompt is built now: a fork may carry on
- *  its source's thread, so only an agent that rebuilds its prompt counts it as given. */
+ *  its source's thread, so only an agent that rebuilds its prompt or switched harness counts it as given. */
 function rulesDelivered(record: BotSessionLaunch): boolean {
   return (
-    record.instructionsEachStart || (record.providerHandleChain.length === 0 && !record.forkedFrom)
+    record.instructionsEachStart ||
+    (record.providerHandleChain.length === 0 &&
+      (!record.forkedFrom || record.providerSwitchedAtFence !== undefined))
   )
 }
 
 type BotSessionLaunch = Pick<
   AgentSessionRecord,
-  'sessionId' | 'provider' | 'instructionsKey' | 'forkedFrom' | 'turnContextState'
+  | 'sessionId'
+  | 'provider'
+  | 'instructionsKey'
+  | 'botContextKeys'
+  | 'forkedFrom'
+  | 'providerSwitchedAtFence'
+  | 'turnContextState'
 > & {
   location: Pick<AgentSessionRecord['location'], 'workspaceId'>
   /** Empty until the provider has a conversation to resume. */
@@ -70,12 +78,16 @@ export async function botSessionInstructions(
         startsFresh(record),
         {
           block: botRulesBlock(agent, scope),
+          agent,
+          scope,
           name: bot.name,
           delivered: rulesDelivered(record),
           recorded: record.instructionsKey ?? null,
           rebuilt: record.instructionsEachStart
         },
-        record.turnContextState ?? null
+        record.providerHandleChain.length > 0,
+        record.botContextKeys,
+        ...(record.turnContextState !== undefined ? ([record.turnContextState] as const) : [])
       )
     }
   )

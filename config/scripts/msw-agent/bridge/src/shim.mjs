@@ -7,7 +7,14 @@
  *
  * Windows: msw-acp.cmd. Linux/macOS: executable `msw-acp` (and `msw-engine`) sh scripts.
  */
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -55,7 +62,13 @@ export function shimsFor({ platform = process.platform, nodeExe, bridgeDir }) {
  * replaced only with `force` (the old file is kept as .bak). Returns
  * [{ file, entry, status: 'installed' | 'unchanged' | 'conflict' }].
  */
-export function installShims({ platform = process.platform, home = homedir(), nodeExe, bridgeDir, force = false }) {
+export function installShims({
+  platform = process.platform,
+  home = homedir(),
+  nodeExe,
+  bridgeDir,
+  force = false
+}) {
   const dir = shimDir(home)
   return shimsFor({ platform, nodeExe, bridgeDir }).map((shim) => {
     const file = join(dir, shim.fileName)

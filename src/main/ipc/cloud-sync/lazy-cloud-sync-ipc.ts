@@ -8,17 +8,17 @@ export function registerLazyCloudSyncHandlers(runtime: OrcaRuntimeService): void
     const [
       { registerCloudSyncHandlers },
       { createDesktopCloudSyncService },
-      { isTrustedUIRenderer }
+      { isFullTrustRendererSender }
     ] = await Promise.all([
       import('./cloud-sync-ipc'),
       import('./cloud-sync-desktop-service'),
-      import('../ui')
+      import('../renderer-requests/main-renderer-sender-trust')
     ])
     let service: ReturnType<typeof createDesktopCloudSyncService> | null = null
     registerCloudSyncHandlers(ipc, {
       // Built on first use: the bot-group store opens the orchestration database.
       service: () => (service ??= createDesktopCloudSyncService(runtime)),
-      isTrustedSender: isTrustedUIRenderer,
+      isTrustedSender: isFullTrustRendererSender,
       logError: (channel, message) => console.warn(`[cloud-sync] ${channel} failed: ${message}`)
     })
   })

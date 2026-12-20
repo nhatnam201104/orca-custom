@@ -34,13 +34,36 @@ export function updateDispatchProgressInTransaction(
   if (sets.length === 0) {
     return false
   }
-  const updated = db.db
-    .prepare(
-      `UPDATE dispatch_contexts
-          SET ${sets.join(', ')}
-        WHERE id = ? AND status = 'dispatched'`
-    )
-    .run(...values, params.dispatchId)
+  const runUpdate = () =>
+    db.db
+      .prepare(
+        `UPDATE dispatch_contexts
+  SET ${sets.join(', ')}
+  WHERE id = ? AND status = 'dispatched'`
+      )
+      .run(...values, params.dispatchId)
+  const updated =
+    params.phase === undefined && params.verdict === undefined
+      ? db.withProgressOnlyWorkerStatusNotice(runUpdate)
+      : runUpdate()
+  return updated.changes === 1
+}
+
+/** Update progress_note/progress_updated_at on an active dispatch inside an existing transaction. */
+export function updateDispatchProgressNoteInTransaction(
+  db: OrchestrationDb,
+  params: { dispatchId: string; note: string; at?: string }
+): boolean {
+  const at = params.at ?? new Date().toISOString()
+  const updated = db.withProgressOnlyWorkerStatusNotice(() =>
+    db.db
+      .prepare(
+        `UPDATE dispatch_contexts
+  SET progress_note = ?, progress_updated_at = ?
+  WHERE id = ? AND status = 'dispatched'`
+      )
+      .run(params.note, at, params.dispatchId)
+  )
   return updated.changes === 1
 }
 

@@ -45,7 +45,10 @@ export async function configurePushAutoSetupRemote(
       alreadySet = true
     } catch (readError) {
       // Why: exit 1 means unset; other codes are real read failures and must not overwrite config.
-      const code = (readError as { code?: unknown })?.code
+      const code =
+        typeof readError === 'object' && readError !== null && 'code' in readError
+          ? readError.code
+          : undefined
       if (code !== 1) {
         throw readError
       }

@@ -17,12 +17,12 @@ import {
 } from '../../../shared/cloud-sync/cloud-sync-ipc-types'
 import type { CloudSyncService } from '../../cloud-sync/cloud-sync-service'
 import type { IpcHandleRegistrar } from '../lazy-ipc-handle-group'
-import type { MainRendererSender } from '../renderer-requests/main-renderer-sender-trust'
+import type { FullTrustRendererSender } from '../renderer-requests/main-renderer-sender-trust'
 import { sanitizeCloudSyncError } from './cloud-sync-ipc-errors'
 
 export type CloudSyncIpcDeps = {
   readonly service: () => CloudSyncService
-  readonly isTrustedSender: (sender: MainRendererSender) => boolean
+  readonly isTrustedSender: (sender: FullTrustRendererSender) => boolean
   readonly logError?: (channel: string, message: string) => void
 }
 

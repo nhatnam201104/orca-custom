@@ -1,3 +1,4 @@
+import { clearWorkerMailCutoff } from './messages/worker-mail-cutoff'
 import { noteQuestionEdge } from './messages/question-edges'
 import type Database from '../../../sqlite/sync-database'
 import { workerDockSourcesFor } from './worker-dock-source-presence'
@@ -98,6 +99,7 @@ const LEGAL_TRANSITIONS: Record<LifecycleEntity, Record<string, readonly string[
   }
 }
 
+// Every settle (report, stop, abandon, failure) ends here.
 const SETTLED_DISPATCH_STATES = new Set(['completed', 'failed', 'circuit_broken'])
 
 // Keep this allow-list narrow: projection values are bound parameters, while
@@ -177,7 +179,9 @@ export function transitionLifecycleWithDb(
     }
   }
   const assignments = [`${entity.state} = ?`, ...projection.map(([column]) => `${column} = ?`)]
-  if (params.entity === 'dispatch' && SETTLED_DISPATCH_STATES.has(params.to)) {
+  const settlesDispatch = params.entity === 'dispatch' && SETTLED_DISPATCH_STATES.has(params.to)
+  if (settlesDispatch) {
+    // A settled worker's last note is no longer progress.
     assignments.push('progress_note = NULL', 'progress_updated_at = NULL')
   }
   const values: unknown[] = [
@@ -197,6 +201,9 @@ export function transitionLifecycleWithDb(
       'lifecycle_conflict',
       `${params.entity} ${params.id} changed while transitioning.`
     )
+  }
+  if (settlesDispatch) {
+    clearWorkerMailCutoff(db, params.id)
   }
   if (params.entity === 'worker' && current.state !== params.to) {
     workerDockSourcesFor(db)?.changedDispatch(params.id)

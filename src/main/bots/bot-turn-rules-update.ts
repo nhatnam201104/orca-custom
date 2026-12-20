@@ -2,9 +2,10 @@
 // provider context holds. The block is the host's own: a newer build's reaches a chat on its first
 // turn under that build, and a rename on the next turn of each chat.
 
+import type { BotAgent } from '../../shared/bot-types'
 import type { StructuredAgentSessionTurnContextPlan } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
 import { botTurnFingerprint as fingerprint } from './bot-turn-memory-update'
-import { botNameLine } from './bot-preamble'
+import { botNameLine, type BotPreambleScope } from './bot-preamble'
 
 // Bumped when stored keys stop vouching for contexts; v3: thin core contract + compact deltas.
 const KEY_VERSION = 'v3'
@@ -18,12 +19,16 @@ export const botRulesKey = (rules: { block: string; name: string }): string =>
   fingerprint(`${KEY_VERSION}\n${rulesText(rules)}`)
 
 const COPY =
-  '[Orca rules update: your name and the Tools and Rules below replace the earlier ones in your instructions; nothing else changes.]'
+  '[Orca rules update: your name and the Orca instructions below replace all earlier Orca instructions (its Tools and Rules sections, or everything before SOUL.md); SOUL.md, MEMORY.md and the request are unchanged.]'
 
 /** What a launch knows of the block. */
 export type BotLaunchedRules = {
   /** The Tools and Rules this host renders for the session's agent. */
   block: string
+  /** Session provider so dynamic host-setting rules refresh on the next turn of running chats. */
+  agent?: BotAgent
+  /** Preamble scope (default, group, background) so refreshes keep the session's compact block. */
+  scope?: BotPreambleScope
   /** The bot's name the launch prompt states. */
   name: string
   /** Whether the launch gave the agent `block` (a fresh context, or one that rebuilds its prompt). */
@@ -36,6 +41,8 @@ export type BotLaunchedRules = {
 
 export type BotTurnRules = {
   block: string
+  agent?: BotAgent
+  scope?: BotPreambleScope
   /** The bot's name as of the latest turn, or the launch's. */
   name: string
   /** The key the agent holds, as far as Orca knows; null: unknown, so the next turn sends it. */
@@ -46,8 +53,16 @@ export type BotTurnRules = {
 }
 
 export function botLaunchedTurnRules(launch: BotLaunchedRules): BotTurnRules {
-  const { block, name, delivered, recorded, rebuilt } = launch
-  return { block, name, held: delivered ? botRulesKey(launch) : recorded, recorded, rebuilt }
+  const { block, agent, scope, name, delivered, recorded, rebuilt } = launch
+  return {
+    block,
+    ...(agent ? { agent } : {}),
+    ...(scope ? { scope } : {}),
+    name,
+    held: delivered ? botRulesKey(launch) : recorded,
+    recorded,
+    rebuilt
+  }
 }
 
 /** What a confirmed open records: the key, and whether any context it opens was given it. */
@@ -84,8 +99,6 @@ export function withBotRulesUpdate(
       if (rules.held !== null) {
         rulesDelta = `[Orca rules update: ${botNameLine(rules.name)} Updated Tools and Rules are active in your session instructions.]`
       }
-    } else if (rules.held !== null) {
-      rulesDelta = `[Orca rules update: ${botNameLine(rules.name)} Tools and Rules updated (${KEY_VERSION}); use \`orca skills get orca-cli\` for detailed CLI docs.]`
     } else {
       rulesDelta = `${COPY}\n\n${rulesText(rules)}`
     }

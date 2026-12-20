@@ -58,6 +58,32 @@ const cloudSyncApi = (): CloudSyncApi => window.api.cloudSync
 /** Main's scrubbed message; '' when there is none, shown as the generic failure. */
 const failureMessage = (caught: unknown): string => readIpcErrorMessage(caught) ?? ''
 
+async function executeCloudSyncAction<T>(
+  action: CloudSyncBusyAction,
+  work: (api: CloudSyncApi) => Promise<T>,
+  options: RunOptions,
+  setters: {
+    setBusy: (value: CloudSyncBusyAction | null) => void
+    setError: (value: string | null) => void
+    setStatus: (value: CloudSyncStatusSnapshot | null) => void
+  }
+): Promise<T | null> {
+  setters.setBusy(action)
+  setters.setError(null)
+  try {
+    const result = await work(cloudSyncApi())
+    if (options.refreshStatus) {
+      setters.setStatus(await cloudSyncApi().getStatus())
+    }
+    return result
+  } catch (caught) {
+    setters.setError(failureMessage(caught))
+    return null
+  } finally {
+    setters.setBusy(null)
+  }
+}
+
 export function useCloudSyncController(): CloudSyncController {
   const t = useTranslate()
   const [status, setStatus] = useState<CloudSyncStatusSnapshot | null>(null)
@@ -80,26 +106,12 @@ export function useCloudSyncController(): CloudSyncController {
     }
   }, [])
 
-  const run = async <T>(
+  const run = <T>(
     action: CloudSyncBusyAction,
     work: (api: CloudSyncApi) => Promise<T>,
     options: RunOptions = {}
-  ): Promise<T | null> => {
-    setBusy(action)
-    setError(null)
-    try {
-      const result = await work(cloudSyncApi())
-      if (options.refreshStatus) {
-        setStatus(await cloudSyncApi().getStatus())
-      }
-      return result
-    } catch (caught) {
-      setError(failureMessage(caught))
-      return null
-    } finally {
-      setBusy(null)
-    }
-  }
+  ): Promise<T | null> =>
+    executeCloudSyncAction(action, work, options, { setBusy, setError, setStatus })
 
   const updateStatus = async (
     action: CloudSyncBusyAction,

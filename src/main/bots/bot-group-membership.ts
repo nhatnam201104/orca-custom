@@ -1,22 +1,25 @@
 import { BotFailureError } from '../../shared/bots/bot-failure-copy'
 import { randomUUID } from 'node:crypto'
-import { rm } from 'node:fs/promises'
-import { basename } from 'node:path'
 import type { z } from 'zod'
 import {
   botGroupRoomMembers,
   botGroupSessionIds,
-  indexBotGroupJournal,
   type BotGroup,
   type BotGroupCreate,
   type BotGroupMember,
   type BotGroupUpdate
 } from '../../shared/bots/bot-group'
+import { frozenBotGroupTurnItems } from './bot-group-frozen-turn-items'
+import { botChatReads } from './bot-chat-reads'
+import type { BotGroupTurnStretch } from '../../shared/bots/bot-group-turn-takeovers'
+import { groupTakesOver } from './bot-group-follow-up-delivery'
 import type { Bot } from '../../shared/bot-types'
 import { runKeyedSerializedOperation } from '../../shared/concurrency/keyed-serialized-operations'
 import { requireStructuredHost } from './bot-chat-session'
 import type { BotGroupRuntime } from './bot-group-runtime'
 import * as remote from './bot-group-remote'
+import { publishMembershipRevocation } from './bot-group-membership-revocation'
+import { removeBotGroupHome } from './bot-home-workspace'
 import {
   closeSessions,
   purgeGroupMemberSessions,
@@ -68,12 +71,13 @@ export async function createBotGroup(
       createdAt: Date.now()
     }
     groups.store.put(group)
+    groups.trackHomeFolderId?.(group.folderWorkspaceId)
     groups.changed()
     return group
   } catch (error) {
     await closeSessions(groups, members)
     if (home) {
-      await groups.runtime.deleteFolderWorkspace(home.folderWorkspaceId)
+      await removeBotGroupHome(groups.runtime, home).catch(() => undefined)
     }
     throw error
   }
@@ -142,7 +146,7 @@ export async function updateBotGroup(
 /** A deleted bot leaves every room as a membership removal would. */
 export async function removeBotFromGroups(groups: BotGroupRuntime, botId: string): Promise<void> {
   const staying = (member: BotGroupMember) => member.botId !== botId
-  for (const { id } of groups.store.list()) {
+  for (const { id } of groups.store.list({ strict: true })) {
     await runKeyedSerializedOperation(groups.queues, id, async () => {
       const previous = groups.store.get(id)
       if (!previous.members.every(staying)) {
@@ -200,18 +204,17 @@ export function deleteBotGroup(groups: BotGroupRuntime, groupId: string): Promis
     const allMembers = botGroupRoomMembers(group).flat()
     const allSessionIds = Array.from(new Set(botGroupSessionIds([group, ...(group.threads ?? [])])))
     groups.store.deleteGroup(groupId)
+    groups.untrackHomeFolderId?.(group.folderWorkspaceId)
+    publishMembershipRevocation(botGroupRoomMembers(group).flat())
     groups.changed()
     await closeSessions(groups, allMembers)
     await purgeGroupMemberSessions(groups, allSessionIds)
-    await groups.runtime.deleteFolderWorkspace(group.folderWorkspaceId)
-    if (group.folder && basename(group.folder).startsWith('group-')) {
-      await rm(group.folder, { recursive: true, force: true }).catch(() => undefined)
-    }
+    await removeBotGroupHome(groups.runtime, group)
   })
 }
 
 /** Saves `next` as the following revision; members it dropped keep their turns frozen as
- *  they stood, and their sessions close. A default that left falls back to mentions only. */
+ * they stood, and their sessions close. A default that left falls back to mentions only. */
 async function retireMembers(groups: BotGroupRuntime, next: BotGroup): Promise<BotGroup> {
   const previous = groups.store.get(next.id)
   const { replyMode } = next
@@ -236,26 +239,31 @@ async function retireMembers(groups: BotGroupRuntime, next: BotGroup): Promise<B
     groups.changed()
     return group
   }
-  const host = await requireStructuredHost(groups.runtime)
-  const frozen = new Map<string, ReturnType<typeof indexBotGroupJournal>>()
-  const messages = groups.store.messages(group.id, Number.MAX_SAFE_INTEGER)
-  for (const { sessionId } of leaving) {
-    if (!host.deps.store.getRecord(sessionId)) {
-      continue
+  const leavingSessionIds = new Set(leaving.map((member) => member.sessionId))
+  const reads = botChatReads(groups.runtime)
+  const takesOver = groupTakesOver(groups, group.id)
+  const frozen = new Map<string, BotGroupTurnStretch>()
+  const leavingTurns = groups.store
+    .messages(group.id, Number.MAX_SAFE_INTEGER)
+    .flatMap((message) => message.turns.filter((turn) => leavingSessionIds.has(turn.sessionId)))
+  if (leavingTurns.length > 0) {
+    const host = await requireStructuredHost(groups.runtime).catch(() => null)
+    const store = host?.deps?.store
+    for (const turn of leavingTurns) {
+      if (store?.getRecord && !store.getRecord(turn.sessionId)) {
+        continue
+      }
+      // One turn per read, as the room reads it, so a long chat never has to fit one reply.
+      const read = await reads.turnItems(turn.sessionId, [turn], undefined, takesOver)
+      for (const [operationId, { items, ...continuation }] of read) {
+        frozen.set(operationId, { ...continuation, items: frozenBotGroupTurnItems(items) })
+      }
     }
-    // Only the turns the member ran in this room, and the rows that place them.
-    const operationIds = messages.flatMap((message) =>
-      message.turns.flatMap((turn) => (turn.sessionId === sessionId ? [turn.operationId] : []))
-    )
-    const { snapshot } = await (
-      await host.journalReads(sessionId)
-    ).operationWindow({ operationIds })
-    frozen.set(sessionId, indexBotGroupJournal(snapshot))
   }
   groups.store.transaction(() => {
     groups.store.put(group)
     for (const message of groups.store.messages(group.id, Number.MAX_SAFE_INTEGER)) {
-      const retired = message.turns.filter((turn) => frozen.has(turn.sessionId))
+      const retired = message.turns.filter((turn) => leavingSessionIds.has(turn.sessionId))
       if (retired.length === 0) {
         continue
       }
@@ -264,18 +272,17 @@ async function retireMembers(groups: BotGroupRuntime, next: BotGroup): Promise<B
       groups.store.update({
         ...message,
         turns: message.turns.map((turn) => {
-          const read = frozen.get(turn.sessionId)
-          return read
-            ? {
-                ...turn,
-                revoked: true,
-                frozenItems: read(turn.operationId, turn.workerDispatchIds)
-              }
-            : turn
+          if (!leavingSessionIds.has(turn.sessionId)) {
+            return turn
+          }
+          // A turn posted after the reads was never read, so it freezes empty.
+          const { items, ...continuation } = frozen.get(turn.operationId) ?? { items: [] }
+          return { ...turn, ...continuation, revoked: true, frozenItems: items }
         })
       })
     }
   })
+  publishMembershipRevocation(leaving)
   await closeSessions(groups, leaving)
   groups.changed()
   return group
@@ -292,15 +299,7 @@ function withFormerSessions(previous: BotGroup, next: BotGroup): BotGroup {
       ? room
       : { ...room, formerSessionIds: [...(room.formerSessionIds ?? []), ...left] }
   }
-  return {
-    ...remember(next, previous),
-    ...(next.threads && {
-      threads: next.threads.map((thread) =>
-        remember(
-          thread,
-          previous.threads?.find((entry) => entry.id === thread.id)
-        )
-      )
-    })
-  }
+  const prevById = new Map(previous.threads?.map((entry) => [entry.id, entry]))
+  const threads = next.threads?.map((thread) => remember(thread, prevById.get(thread.id)))
+  return { ...remember(next, previous), ...(threads && { threads }) }
 }

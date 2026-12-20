@@ -191,7 +191,8 @@ test('a missing required MSW file is named in the error; python-runtime is not r
 
 test('"not installed" on Linux names every path it tried', () => {
   assert.throws(
-    () => resolveMswInstall({ ...LINUX, env: { MSW_AGENT_RESOURCES: '/x/res' }, exists: () => false }),
+    () =>
+      resolveMswInstall({ ...LINUX, env: { MSW_AGENT_RESOURCES: '/x/res' }, exists: () => false }),
     (err) =>
       err.message.includes('/x/res') &&
       err.message.includes('/opt/MSW Agent/resources') &&
@@ -233,7 +234,10 @@ test('an MSW Agent older than 2.0.63 warns (never fails); newer or unknown stays
 test('login opens the .deb wrapper when it exists, else msw-agent from PATH', () => {
   const install = { resourcesDir: LINUX_RES }
   assert.deepEqual(
-    mswAppLauncher(install, { platform: 'linux', exists: fakeFs(join('/opt/MSW Agent', 'msw-agent')) }),
+    mswAppLauncher(install, {
+      platform: 'linux',
+      exists: fakeFs(join('/opt/MSW Agent', 'msw-agent'))
+    }),
     { command: join('/opt/MSW Agent', 'msw-agent'), args: [] }
   )
   assert.deepEqual(mswAppLauncher(install, { platform: 'linux', exists: () => false }), {
@@ -243,7 +247,16 @@ test('login opens the .deb wrapper when it exists, else msw-agent from PATH', ()
 })
 
 test('login on Windows still launches MSW Agent.exe next to resources', () => {
-  const resourcesDir = join('C:', 'Users', 'u', 'AppData', 'Local', 'Programs', 'MSW Agent', 'resources')
+  const resourcesDir = join(
+    'C:',
+    'Users',
+    'u',
+    'AppData',
+    'Local',
+    'Programs',
+    'MSW Agent',
+    'resources'
+  )
   assert.deepEqual(mswAppLauncher({ resourcesDir }, { platform: 'win32' }), {
     command: join(resourcesDir, '..', 'MSW Agent.exe'),
     args: []
@@ -285,7 +298,10 @@ test('findPortOwnerPids on Linux uses ss', async () => {
 
 test('findPortOwnerPids on Linux falls back to lsof when ss is missing or sees nothing', async () => {
   const lsof = { ok: true, stdout: '777\n' }
-  for (const ss of [{ ok: false, stdout: '' }, { ok: true, stdout: SS_OUTPUT }]) {
+  for (const ss of [
+    { ok: false, stdout: '' },
+    { ok: true, stdout: SS_OUTPUT }
+  ]) {
     const { exec, calls } = execReturning({ ss, lsof })
     const port = ss.ok ? 28999 : 28080
     assert.deepEqual(await findPortOwnerPids(port, { platform: 'linux', exec }), [777])
@@ -325,10 +341,16 @@ test('getProcessCommandLine on Linux reads /proc/<pid>/cmdline and only then ask
   const gone = async () => {
     throw new Error('ENOENT')
   }
-  assert.equal(await getProcessCommandLine(42, { platform: 'linux', exec, readProc: gone }), 'from-ps')
+  assert.equal(
+    await getProcessCommandLine(42, { platform: 'linux', exec, readProc: gone }),
+    'from-ps'
+  )
   assert.deepEqual(calls[0], ['ps', '-p', '42', '-o', 'command='])
   const empty = async () => ''
-  assert.equal(await getProcessCommandLine(42, { platform: 'linux', exec, readProc: empty }), 'from-ps')
+  assert.equal(
+    await getProcessCommandLine(42, { platform: 'linux', exec, readProc: empty }),
+    'from-ps'
+  )
 })
 
 test('getProcessCommandLine on Windows still goes through PowerShell, never /proc', async () => {
@@ -345,7 +367,10 @@ test('isProcessIdentity needs a live pid whose command line matches', async () =
   const deps = { platform: 'linux', readProc, isAlive: () => true }
   assert.equal(await isProcessIdentity(5, /engine-supervisor\.mjs/, deps), true)
   assert.equal(await isProcessIdentity(5, /something-else/, deps), false)
-  assert.equal(await isProcessIdentity(5, /engine-supervisor/, { ...deps, isAlive: () => false }), false)
+  assert.equal(
+    await isProcessIdentity(5, /engine-supervisor/, { ...deps, isAlive: () => false }),
+    false
+  )
 })
 
 const PS_TABLE = [
@@ -472,7 +497,10 @@ test('ensureEngine announces the Python download and reports progress while it w
   assert.equal(result.started, true)
   assert.match(messages[0], /Starting MSW 2\.0\.63 engine/)
   assert.match(messages[0], /downloads Python/)
-  assert.ok(messages.some((m) => /Still starting the MSW engine \(\d+ s\)/.test(m)), messages.join('|'))
+  assert.ok(
+    messages.some((m) => /Still starting the MSW engine \(\d+ s\)/.test(m)),
+    messages.join('|')
+  )
 })
 
 test('ensureEngine does not mention a Python download when Python is bundled', async () => {
@@ -505,10 +533,17 @@ test('ensureEngine passes install warnings through to its result', async () => {
 // ── shim ─────────────────────────────────────────────────────────────────────
 
 test('the Windows shim is byte-for-byte what install-shim wrote before', () => {
-  const [shim, ...rest] = shimsFor({ platform: 'win32', nodeExe: 'C:\\n\\node.exe', bridgeDir: 'C:\\b' })
+  const [shim, ...rest] = shimsFor({
+    platform: 'win32',
+    nodeExe: 'C:\\n\\node.exe',
+    bridgeDir: 'C:\\b'
+  })
   assert.equal(rest.length, 0)
   assert.equal(shim.fileName, 'msw-acp.cmd')
-  assert.equal(shim.body, `@echo off\r\n"C:\\n\\node.exe" "${join('C:\\b', 'src', 'msw-acp.mjs')}" %*\r\n`)
+  assert.equal(
+    shim.body,
+    `@echo off\r\n"C:\\n\\node.exe" "${join('C:\\b', 'src', 'msw-acp.mjs')}" %*\r\n`
+  )
 })
 
 test('the Linux shim is an sh script exec-ing node with quoted absolute paths', () => {
@@ -524,7 +559,10 @@ test('the Linux shim is an sh script exec-ing node with quoted absolute paths', 
   const [acp] = shims
   const lines = acp.body.split('\n')
   assert.equal(lines[0], '#!/bin/sh')
-  assert.match(lines[2], /^exec '\/opt\/MSW Agent\/resources\/node\/bin\/node' '.*msw-acp\.mjs' "\$@"$/)
+  assert.match(
+    lines[2],
+    /^exec '\/opt\/MSW Agent\/resources\/node\/bin\/node' '.*msw-acp\.mjs' "\$@"$/
+  )
   assert.equal(acp.mode, 0o755)
   assert.equal(shellQuote("it's"), `'it'\\''s'`)
 })
@@ -533,18 +571,30 @@ test('installShims writes executable Linux shims, is idempotent and protects for
   const home = mkdtempSync(join(tmpdir(), 'msw-orca-shim-'))
   const args = { platform: 'linux', home, nodeExe: '/n/node', bridgeDir: '/b' }
   const first = installShims(args)
-  assert.deepEqual(first.map((r) => r.status), ['installed', 'installed'])
+  assert.deepEqual(
+    first.map((r) => r.status),
+    ['installed', 'installed']
+  )
   const acp = join(home, '.msw-orca', 'bin', 'msw-acp')
   assert.match(readFileSync(acp, 'utf8'), /^#!\/bin\/sh\n/)
   if (process.platform !== 'win32') {
     assert.equal(statSync(acp).mode & 0o111, 0o111)
   }
-  assert.deepEqual(installShims(args).map((r) => r.status), ['unchanged', 'unchanged'])
+  assert.deepEqual(
+    installShims(args).map((r) => r.status),
+    ['unchanged', 'unchanged']
+  )
 
   writeFileSync(acp, '#!/bin/sh\necho stub\n')
-  assert.deepEqual(installShims(args).map((r) => r.status), ['conflict', 'unchanged'])
+  assert.deepEqual(
+    installShims(args).map((r) => r.status),
+    ['conflict', 'unchanged']
+  )
   assert.match(readFileSync(acp, 'utf8'), /stub/)
-  assert.deepEqual(installShims({ ...args, force: true }).map((r) => r.status), ['installed', 'unchanged'])
+  assert.deepEqual(
+    installShims({ ...args, force: true }).map((r) => r.status),
+    ['installed', 'unchanged']
+  )
   assert.match(readFileSync(`${acp}.bak`, 'utf8'), /stub/)
 })
 
@@ -578,55 +628,79 @@ function runLauncher(name, args, { resources = '', pathDirs = [] } = {}) {
   const path = [...pathDirs.map(posix), '/usr/bin', '/bin'].join(':')
   const result = spawnSync(
     'sh',
-    ['-c', prologue, 'sh', resources ? posix(resources) : '', path, posix(join(bridgeDir, 'bin', name)), ...args],
+    [
+      '-c',
+      prologue,
+      'sh',
+      resources ? posix(resources) : '',
+      path,
+      posix(join(bridgeDir, 'bin', name)),
+      ...args
+    ],
     { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } }
   )
   return { code: result.status, out: (result.stdout ?? '').trim(), err: result.stderr ?? '' }
 }
 
-test('launcher prefers $MSW_AGENT_RESOURCES/node/bin/node, even with spaces in the path', { skip: !hasSh }, () => {
-  const resources = join(mkdtempSync(join(tmpdir(), 'msw res ')), 'resources')
-  writeFakeNode(join(resources, 'node', 'bin', 'node'), { tag: 'BUNDLED' })
-  const pathDir = mkdtempSync(join(tmpdir(), 'msw-path-'))
-  writeFakeNode(join(pathDir, 'node'), { tag: 'FROM-PATH' })
-  const env = { resources, pathDirs: [pathDir] }
-  const acp = runLauncher('msw-acp', ['--version'], env)
-  assert.equal(acp.code, 0, acp.err)
-  assert.match(acp.out, /^BUNDLED .*msw-acp\.mjs --version$/)
-  const engine = runLauncher('msw-engine', ['status'], env)
-  assert.match(engine.out, /^BUNDLED .*cli\.mjs status$/)
-})
+test(
+  'launcher prefers $MSW_AGENT_RESOURCES/node/bin/node, even with spaces in the path',
+  { skip: !hasSh },
+  () => {
+    const resources = join(mkdtempSync(join(tmpdir(), 'msw res ')), 'resources')
+    writeFakeNode(join(resources, 'node', 'bin', 'node'), { tag: 'BUNDLED' })
+    const pathDir = mkdtempSync(join(tmpdir(), 'msw-path-'))
+    writeFakeNode(join(pathDir, 'node'), { tag: 'FROM-PATH' })
+    const env = { resources, pathDirs: [pathDir] }
+    const acp = runLauncher('msw-acp', ['--version'], env)
+    assert.equal(acp.code, 0, acp.err)
+    assert.match(acp.out, /^BUNDLED .*msw-acp\.mjs --version$/)
+    const engine = runLauncher('msw-engine', ['status'], env)
+    assert.match(engine.out, /^BUNDLED .*cli\.mjs status$/)
+  }
+)
 
-test('launcher falls back to a recent node on PATH', { skip: !hasSh || existsSync('/opt/MSW Agent/resources/node/bin/node') }, () => {
-  const pathDir = mkdtempSync(join(tmpdir(), 'msw-path-'))
-  writeFakeNode(join(pathDir, 'node'), { tag: 'FROM-PATH' })
-  const result = runLauncher('msw-acp', ['acp'], { pathDirs: [pathDir] })
-  assert.equal(result.code, 0, result.err)
-  assert.match(result.out, /^FROM-PATH .*msw-acp\.mjs acp$/)
-})
+test(
+  'launcher falls back to a recent node on PATH',
+  { skip: !hasSh || existsSync('/opt/MSW Agent/resources/node/bin/node') },
+  () => {
+    const pathDir = mkdtempSync(join(tmpdir(), 'msw-path-'))
+    writeFakeNode(join(pathDir, 'node'), { tag: 'FROM-PATH' })
+    const result = runLauncher('msw-acp', ['acp'], { pathDirs: [pathDir] })
+    assert.equal(result.code, 0, result.err)
+    assert.match(result.out, /^FROM-PATH .*msw-acp\.mjs acp$/)
+  }
+)
 
-test('launcher refuses a node older than 20.11 and says what it looked for', { skip: !hasSh || existsSync('/opt/MSW Agent/resources/node/bin/node') }, () => {
-  const pathDir = mkdtempSync(join(tmpdir(), 'msw-path-'))
-  writeFakeNode(join(pathDir, 'node'), { tag: 'OLD', probeExit: 1 })
-  const result = runLauncher('msw-acp', ['--version'], { pathDirs: [pathDir] })
-  assert.equal(result.code, 127)
-  assert.equal(result.out, '', 'stdout stays clean: it carries ACP')
-  assert.match(result.err, /no usable Node\.js/)
-  assert.match(result.err, /\/opt\/MSW Agent\/resources\/node\/bin\/node/)
-  assert.match(result.err, /20\.11/)
-})
+test(
+  'launcher refuses a node older than 20.11 and says what it looked for',
+  { skip: !hasSh || existsSync('/opt/MSW Agent/resources/node/bin/node') },
+  () => {
+    const pathDir = mkdtempSync(join(tmpdir(), 'msw-path-'))
+    writeFakeNode(join(pathDir, 'node'), { tag: 'OLD', probeExit: 1 })
+    const result = runLauncher('msw-acp', ['--version'], { pathDirs: [pathDir] })
+    assert.equal(result.code, 127)
+    assert.equal(result.out, '', 'stdout stays clean: it carries ACP')
+    assert.match(result.err, /no usable Node\.js/)
+    assert.match(result.err, /\/opt\/MSW Agent\/resources\/node\/bin\/node/)
+    assert.match(result.err, /20\.11/)
+  }
+)
 
-test('launcher works through a symlink (~/.local/bin/msw-acp -> bin/msw-acp)', { skip: !hasSh || process.platform === 'win32' }, () => {
-  const resources = join(mkdtempSync(join(tmpdir(), 'msw-res-')), 'resources')
-  writeFakeNode(join(resources, 'node', 'bin', 'node'), { tag: 'BUNDLED' })
-  const link = join(mkdtempSync(join(tmpdir(), 'msw-link-')), 'msw-acp')
-  symlinkSync(join(bridgeDir, 'bin', 'msw-acp'), link)
-  const result = spawnSync('sh', [link, '--version'], {
-    encoding: 'utf8',
-    env: { HOME: fakeHome, MSW_AGENT_RESOURCES: resources, PATH: '/usr/bin:/bin' }
-  })
-  assert.match(result.stdout, /^BUNDLED .*src[\\/]msw-acp\.mjs --version/)
-})
+test(
+  'launcher works through a symlink (~/.local/bin/msw-acp -> bin/msw-acp)',
+  { skip: !hasSh || process.platform === 'win32' },
+  () => {
+    const resources = join(mkdtempSync(join(tmpdir(), 'msw-res-')), 'resources')
+    writeFakeNode(join(resources, 'node', 'bin', 'node'), { tag: 'BUNDLED' })
+    const link = join(mkdtempSync(join(tmpdir(), 'msw-link-')), 'msw-acp')
+    symlinkSync(join(bridgeDir, 'bin', 'msw-acp'), link)
+    const result = spawnSync('sh', [link, '--version'], {
+      encoding: 'utf8',
+      env: { HOME: fakeHome, MSW_AGENT_RESOURCES: resources, PATH: '/usr/bin:/bin' }
+    })
+    assert.match(result.stdout, /^BUNDLED .*src[\\/]msw-acp\.mjs --version/)
+  }
+)
 
 // ── scripts/check-install.mjs (used by install-linux.sh) ─────────────────────
 
@@ -655,7 +729,12 @@ test('check-install reports key=value facts and a python-less install as uv-down
   const resources = fakeResources()
   const { code, out, err } = runCheckInstall(resources)
   assert.equal(code, 0, err)
-  const facts = Object.fromEntries(out.trim().split(/\r?\n/).map((line) => line.split(/=(.*)/s).slice(0, 2)))
+  const facts = Object.fromEntries(
+    out
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.split(/=(.*)/s).slice(0, 2))
+  )
   assert.equal(facts.version, '2.0.50')
   assert.equal(facts.resources, resources)
   assert.equal(facts.python, 'uv-download')
@@ -668,7 +747,11 @@ test('check-install lists the paths tried and the required files when the instal
   assert.equal(out, '')
   assert.match(err, /incomplete or incompatible/)
   assert.match(err, /Paths tried/)
-  for (const file of ['app/scripts/dev-with-automation.mjs', 'app/scripts/msw-gateway.mjs', 'app/lib/engine-ports.mjs']) {
+  for (const file of [
+    'app/scripts/dev-with-automation.mjs',
+    'app/scripts/msw-gateway.mjs',
+    'app/lib/engine-ports.mjs'
+  ]) {
     assert.ok(err.includes(file), file)
   }
   assert.ok(!err.includes('python-runtime'), 'python-runtime is optional')

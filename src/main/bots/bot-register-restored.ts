@@ -3,7 +3,6 @@
 import { join } from 'node:path'
 import { BotSchema, isBotAgent, type Bot } from '../../shared/bot-types'
 import { botFolderName } from '../../shared/bots/bot-folder-name'
-import { migrateRetiredBotAgent } from '../../shared/bots/bot-retired-agents'
 import { normalizeRuntimePathForComparison } from '../../shared/file-access/cross-platform-path'
 import { LOCAL_EXECUTION_HOST_ID } from '../../shared/execution-host/execution-host'
 import type { BotControllerDependencies } from './bot-controller'
@@ -39,12 +38,7 @@ const LOOK_FIELDS = [
 ] as const
 
 function restoredAgent(value: unknown): Bot['agent'] {
-  const migrated = migrateRetiredBotAgent({ agent: value })
-  const agent =
-    typeof migrated === 'object' && migrated !== null && 'agent' in migrated
-      ? migrated.agent
-      : undefined
-  return typeof agent === 'string' && isBotAgent(agent) ? agent : 'claude'
+  return typeof value === 'string' && isBotAgent(value) ? value : 'claude'
 }
 
 /** The bot's record with a restored bot's safe defaults; optional fields that fail the schema are dropped. */

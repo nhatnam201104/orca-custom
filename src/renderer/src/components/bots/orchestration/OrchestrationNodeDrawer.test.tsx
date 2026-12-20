@@ -116,8 +116,8 @@ describe('OrchestrationNodeDrawer', () => {
     fireEvent.click(view.getByRole('button', { name: stopWord }))
     view.rerender(<OrchestrationNodeDrawer {...props} stopping />)
 
-    const stop = view.getByRole('button', { name: stopWord }) as HTMLButtonElement
-    expect(stop.disabled).toBe(true)
+    const stop = view.getByRole('button', { name: stopWord })
+    expect('disabled' in stop && stop.disabled).toBe(true)
     fireEvent.click(stop)
     expect(onStop).toHaveBeenCalledTimes(1)
   })

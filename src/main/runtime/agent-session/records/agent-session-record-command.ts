@@ -1,25 +1,29 @@
 import type {
+  AgentSessionBotContextKeys,
+  AgentSessionProviderConversationTitle,
   AgentSessionRecord,
   BotTurnContextPersistedState
 } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import type { AgentSessionOptionsReplacement } from '../../../../shared/agent-session/options/protocol/agent-session-options-replacement'
-import { withAcquiredAgentSessionAccount } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
 import {
   cancelAgentSessionUsageLimitContinue,
+  clearAgentSessionUsageLimitContinue,
   type UsageLimitContinueIdentity
 } from '../../../../shared/agent-session/lifecycle/stopping/agent-session-usage-limit-continue'
 import type { AgentSessionRewindRecord } from '../../../../shared/agent-session/lifecycle/rewind/agent-session-rewind'
+import {
+  withEndedPooledRunPart,
+  withRelayedRunRootExited
+} from '../../../../shared/agent-session/lifecycle/agent-session-run-placement'
 import type { AgentSessionLastTurn } from '../../../../shared/agent-session/lifecycle/records/agent-session-last-turn'
 import {
-  launchedAgentSessionAccount,
-  withMovedAccountHome,
+  applyAgentSessionOwnerProof,
   type createAgentSessionOwnerProof
 } from '../ownership/agent-session-owner-proof'
 import { recordAgentSessionAcquisitionExit } from '../ownership/agent-session-acquisition-exit-transition'
 import {
   commitAgentSessionProcessIdentity,
   evictAgentSessionOwner,
-  proveAgentSessionOwner,
   releaseUnprovenAgentSessionOwner
 } from '../ownership/agent-session-lease-transitions'
 import {
@@ -28,9 +32,12 @@ import {
 } from '../ownership/agent-session-provider-handle-transition'
 import { releaseAgentSessionOwnerAfterSurfaceClose } from '../ownership/agent-session-surface-release-transition'
 import {
+  recordAgentSessionBotContextKeys,
   recordAgentSessionInstructionsKey,
+  withoutAgentSessionBotContextKeys,
   withOpenedAgentSessionInstructionsKey,
-  type AgentSessionInstructionsReceipt
+  type AgentSessionInstructionsReceipt,
+  type AgentSessionLaunchedInstructions
 } from './agent-session-instructions-receipt'
 import { pinAgentSessionRecordLaunchDirectory } from './agent-session-record-launch-directory'
 import {
@@ -42,19 +49,37 @@ import {
 } from './agent-session-record-options'
 import {
   setAgentSessionRecordConversationName,
+  setAgentSessionRecordProviderConversationTitle,
   setAgentSessionRecordUserName,
+  type AgentSessionUserNameExpectation,
   type AgentSessionUserNameWrite
 } from './agent-session-record-conversation-name'
+import {
+  applyAgentSessionProviderSwitchCommand,
+  type AgentSessionProviderSwitchCommand
+} from './agent-session-record-provider-switch'
 
 type WithoutRecord<F extends (...args: never[]) => unknown> = Omit<Parameters<F>[0], 'record'>
 
 export type AgentSessionRecordCommand =
   | { kind: 'name'; name: string | null; now: number }
-  | { kind: 'user-name'; name: string; write: AgentSessionUserNameWrite; now: number }
+  | {
+      kind: 'provider-title'
+      title: AgentSessionProviderConversationTitle | null
+      provider?: string
+      now: number
+    }
+  | {
+      kind: 'user-name'
+      name: string
+      write: AgentSessionUserNameWrite
+      now: number
+      expectation?: AgentSessionUserNameExpectation
+    }
   | {
       kind: 'name-if-current'
       name: string | null
-      expected: string | null
+      expected?: string | null
       contextId: string | null
       now: number
     }
@@ -74,9 +99,11 @@ export type AgentSessionRecordCommand =
       kind: 'provider-handle'
       args: WithoutRecord<typeof recordAgentSessionProviderHandle>
       /** The launch's instructions, recorded when the open confirms the agent was given them. */
-      launched?: { key: string; rebuilt: boolean } | null
+      launched?: AgentSessionLaunchedInstructions | null
     }
   | { kind: 'instructions-key'; receipt: AgentSessionInstructionsReceipt }
+  | { kind: 'clear-bot-context-keys'; fence?: number }
+  | { kind: 'bot-context-keys'; keys: AgentSessionBotContextKeys }
   | { kind: 'turn-context-state'; state: BotTurnContextPersistedState }
   | { kind: 'resume-point'; args: WithoutRecord<typeof reviseAgentSessionProviderResumePoint> }
   | {
@@ -84,6 +111,7 @@ export type AgentSessionRecordCommand =
       args: WithoutRecord<typeof releaseAgentSessionOwnerAfterSurfaceClose>
     }
   | { kind: 'cancel-continue'; cut: UsageLimitContinueIdentity }
+  | { kind: 'clear-cancel-continue'; cut: UsageLimitContinueIdentity }
   | { kind: 'skip-async-questions'; itemId: string }
   | { kind: 'last-turn'; lastTurn?: AgentSessionLastTurn }
   | { kind: 'rewind'; fence: number; rewind: AgentSessionRewindRecord }
@@ -96,11 +124,13 @@ export type AgentSessionRecordCommand =
       deathEvidenceKind?: 'kill-delivered'
     }
   | { kind: 'exit-observed'; fence: number; observedAt: number }
+  | { kind: 'pooled-run-part-ended'; workload: string }
+  | AgentSessionProviderSwitchCommand
 
 export type AgentSessionRecordCommandResult<C extends AgentSessionRecordCommand> = C extends {
   kind: 'user-name'
 }
-  ? { record: AgentSessionRecord; applied: boolean }
+  ? { record: AgentSessionRecord; applied: boolean; changed: boolean }
   : C extends { kind: 'name-if-current' | 'sleep' }
     ? AgentSessionRecord | null
     : AgentSessionRecord
@@ -117,14 +147,29 @@ export function applyAgentSessionRecordCommand(
     case 'name':
       next = setAgentSessionRecordConversationName(record, command.name, command.now)
       break
+    case 'provider-title':
+      next = setAgentSessionRecordProviderConversationTitle(
+        record,
+        command.title,
+        command.now,
+        command.provider
+      )
+      break
     case 'user-name': {
-      const result = setAgentSessionRecordUserName(record, command.name, command.write, command.now)
+      const result = setAgentSessionRecordUserName(
+        record,
+        command.name,
+        command.write,
+        command.now,
+        command.expectation
+      )
       return { record: result.record, result }
     }
     case 'name-if-current':
       if (
         record.conversationNameSource === 'user' ||
-        (record.conversationName ?? null) !== command.expected ||
+        (command.expected !== undefined &&
+          (record.conversationName ?? null) !== command.expected) ||
         (record.providerContextBoundary?.operationId ?? null) !== command.contextId
       ) {
         return { record, result: null }
@@ -146,23 +191,9 @@ export function applyAgentSessionRecordCommand(
     case 'process':
       next = commitAgentSessionProcessIdentity({ ...command.args, record })
       break
-    case 'prove': {
-      const { launchedAccount: _previous, ...proved } = withAcquiredAgentSessionAccount(
-        proveAgentSessionOwner({
-          ...command.args,
-          record,
-          leaseTtlMs: command.args.leaseTtlMs ?? command.leaseTtlMs
-        }),
-        command.args.accountAcquisition
-      )
-      const launchedAccount = launchedAgentSessionAccount(record, command.args)
-      next = withMovedAccountHome(
-        launchedAccount ? { ...proved, launchedAccount } : proved,
-        record,
-        command.args.movedAccountHome
-      )
+    case 'prove':
+      next = applyAgentSessionOwnerProof(record, command.args, command.leaseTtlMs)
       break
-    }
     case 'evict':
       next = evictAgentSessionOwner({ ...command.args, record })
       break
@@ -179,6 +210,12 @@ export function applyAgentSessionRecordCommand(
     case 'instructions-key':
       next = recordAgentSessionInstructionsKey(record, command.receipt)
       break
+    case 'clear-bot-context-keys':
+      next = withoutAgentSessionBotContextKeys(record, command.fence)
+      break
+    case 'bot-context-keys':
+      next = recordAgentSessionBotContextKeys(record, command.keys)
+      break
     case 'turn-context-state':
       next = { ...record, turnContextState: command.state }
       break
@@ -190,6 +227,9 @@ export function applyAgentSessionRecordCommand(
       break
     case 'cancel-continue':
       next = cancelAgentSessionUsageLimitContinue(record, command.cut)
+      break
+    case 'clear-cancel-continue':
+      next = clearAgentSessionUsageLimitContinue(record, command.cut)
       break
     case 'skip-async-questions':
       next = { ...record, asyncQuestionsSkippedThrough: command.itemId }
@@ -220,22 +260,33 @@ export function applyAgentSessionRecordCommand(
         command.deathEvidenceKind
       )
       break
+    case 'pooled-run-part-ended':
+      next = withEndedPooledRunPart(record, command.workload)
+      break
+    case 'commit-provider-switch':
+    case 'clear-provider-handoff':
+    case 'staged-target-selection':
+      next = applyAgentSessionProviderSwitchCommand(record, command)
+      break
     case 'exit-observed':
       next =
         record.lease.claimStatus === 'released' &&
         record.lease.deathEvidence?.kind === 'kill-delivered' &&
         record.lease.deathEvidence.ownerFence === command.fence
-          ? {
-              ...record,
-              lease: {
-                ...record.lease,
-                deathEvidence: {
-                  ...record.lease.deathEvidence,
-                  kind: 'exit-observed',
-                  observedAt: command.observedAt
+          ? withRelayedRunRootExited(
+              {
+                ...record,
+                lease: {
+                  ...record.lease,
+                  deathEvidence: {
+                    ...record.lease.deathEvidence,
+                    kind: 'exit-observed',
+                    observedAt: command.observedAt
+                  }
                 }
-              }
-            }
+              },
+              command.fence
+            )
           : record
   }
   return { record: next, result: next }

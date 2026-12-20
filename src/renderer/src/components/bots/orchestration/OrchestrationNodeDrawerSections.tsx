@@ -1,6 +1,7 @@
 import { Button } from '@/components/ui/button'
 import type { Translate } from '@/i18n/use-translate'
 import { uiDateTimeFormat } from '@/i18n/ui-intl-formatters'
+import { openAppHttpLink } from '@/lib/browser/navigation/app-http-link-open'
 import type { OrchestrationGraphNode } from '../../../../../shared/bots/orchestration-graph-model'
 import {
   formatOrchestrationNodeDisplayTitle,
@@ -134,7 +135,9 @@ function DrawerWorkDetails({
             <Button
               variant="link-quiet"
               size="inlineInherit"
-              onClick={() => void window.api.shell.openUrl(node.prUrl ?? '')}
+              onClick={(event) => {
+                openAppHttpLink(node.prUrl ?? '', { event })
+              }}
             >
               {node.prUrl}
             </Button>
