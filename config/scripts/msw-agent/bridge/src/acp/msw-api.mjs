@@ -69,7 +69,9 @@ export function createMswApi({
    * Returns null when the active profile cannot be materialized (caller falls back to profile id).
    */
   async function resolveAgentSettingsWithTerminalEnv({ agentProfiles, llmProfiles, terminalEnv }) {
-    const active = agentProfiles.profiles?.find((p) => p.id === agentProfiles.active_agent_profile_id)
+    const active = agentProfiles.profiles?.find(
+      (p) => p.id === agentProfiles.active_agent_profile_id
+    )
     if (!active?.name || (active.agent_kind && active.agent_kind !== 'openhands')) {
       return null
     }
@@ -92,7 +94,8 @@ export function createMswApi({
 
     // `/materialize` redacts secret fields; hydrate live LLM / MCP / critic secrets from the local server.
     let rawSettingsPromise = null
-    const getRawSettings = () => (rawSettingsPromise ??= call('GET', '/api/settings', undefined, PLAINTEXT_SECRETS))
+    const getRawSettings = () =>
+      (rawSettingsPromise ??= call('GET', '/api/settings', undefined, PLAINTEXT_SECRETS))
 
     if (activeLlmProfile) {
       const llmDetail = await call(
@@ -133,7 +136,12 @@ export function createMswApi({
       const loaded = await Promise.all(
         metaLlmNames.map(async (name) => [
           name,
-          await call('GET', `/api/profiles/${encodeURIComponent(name)}`, undefined, PLAINTEXT_SECRETS)
+          await call(
+            'GET',
+            `/api/profiles/${encodeURIComponent(name)}`,
+            undefined,
+            PLAINTEXT_SECRETS
+          )
         ])
       )
       for (const [name, item] of loaded) {
@@ -184,7 +192,9 @@ export function createMswApi({
             terminalEnv
           })
         } catch (err) {
-          log(`could not attach session terminal env; falling back to agent_profile_id: ${err.message}`)
+          log(
+            `could not attach session terminal env; falling back to agent_profile_id: ${err.message}`
+          )
         }
       }
       const agentSource = agentSettings
